@@ -26,6 +26,25 @@ async def test_hanging_compiler_is_cut_off_and_night_continues(night, monkeypatc
     assert body["decision"] == "APPROVE"          # default of the new ruleset
 
 
+async def test_compiler_raising_cancelled_error_does_not_stall_waiting_events(night, monkeypatch):
+    await night.start()
+
+    class Cancelling:
+        async def compile(self, raw):
+            raise asyncio.CancelledError()
+    monkeypatch.setattr(night_session(night), "compiler", Cancelling())
+    rules = {"version": "R-9", "default": {"decision": "HOLD", "reason": "NONE"}, "rules": []}
+    update = asyncio.create_task(night.send("RULES_UPDATE", rules=rules))
+    await asyncio.sleep(0)
+    status, body = await asyncio.wait_for(night.transfer(10), timeout=2)
+    assert await update == (200, ACK)
+    assert (status, body["decision"]) == (200, "HOLD")
+
+
+def night_session(night):
+    return service.registry.get(night.sid)
+
+
 async def test_rule_engine_crash_falls_back_to_default_and_applies_money(night, monkeypatch):
     def broken(ruleset, lookup):
         raise RuntimeError("bug in evaluator")

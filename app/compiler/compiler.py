@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import time
+from functools import partial
 from typing import Any
 
 from app.compiler.gemini import GeminiClient
@@ -24,12 +25,16 @@ from app.models import CompiledRule, CompiledRuleset
 
 log = logging.getLogger("night_watch.compiler")
 _FENCE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$")
+MAX_PARALLEL_CALLS = 3  # per-rule retries in flight at once, across all nights (free-tier rate limits)
+MIN_CALL_S = 0.1
 
 
 class GeminiRuleCompiler:
     def __init__(self, client: GeminiClient | None = None) -> None:
         self._client = client or GeminiClient()
         self._cache: dict[str, dict[str, Any]] = {}  # rule text -> {"when": condition}
+        self._inflight: dict[str, asyncio.Future[None]] = {}  # rule text -> translation in progress
+        self._slots = asyncio.Semaphore(MAX_PARALLEL_CALLS)
         self._system = build_system_prompt()
 
     async def compile(self, raw_ruleset: dict[str, Any]) -> CompiledRuleset:
@@ -42,9 +47,10 @@ class GeminiRuleCompiler:
 
     # -- internals -----------------------------------------------------------
     async def _compile(self, raw: dict[str, Any]) -> CompiledRuleset:
-        default = raw.get("default") if isinstance(raw.get("default"), dict) else {}
-        decision = default.get("decision") if default.get("decision") in RULE_DECISIONS else APPROVE
-        reason = default.get("reason") if default.get("reason") in RULE_REASONS else NONE_REASON
+        default = raw.get("default")
+        default = default if isinstance(default, dict) else {}
+        decision = _pick(default.get("decision"), RULE_DECISIONS, APPROVE)
+        reason = _pick(default.get("reason"), RULE_REASONS, NONE_REASON)
         entries = [e for e in (raw.get("rules") or []) if _well_formed(e)]
 
         outcomes: dict[str, Outcome] = {}
@@ -61,10 +67,7 @@ class GeminiRuleCompiler:
                 pending.setdefault(entry["text"], entry["id"])
 
         if pending:
-            try:
-                await asyncio.wait_for(self._translate(pending), timeout=COMPILE_TIMEOUT_S)
-            except asyncio.TimeoutError:
-                log.warning("compile exceeded %.1fs; unfinished rules are dropped", COMPILE_TIMEOUT_S)
+            await self._translate_shared(pending)
 
         rules = []
         for entry in entries:
@@ -81,26 +84,56 @@ class GeminiRuleCompiler:
                                       outcome.decision, outcome.reason, outcome.freeze, outcome.stop))
         return CompiledRuleset(str(raw.get("version", "")), decision, reason, tuple(rules))
 
+    async def _translate_shared(self, pending: dict[str, str]) -> None:
+        """Translate `pending`, joining any translation of the same text already running for another
+        night. Waits at most COMPILE_TIMEOUT_S; an unfinished translation keeps running (bounded by its
+        own timeout) and fills the cache for later rulesets."""
+        waits = {self._inflight[text] for text in pending if text in self._inflight}
+        mine = {text: rid for text, rid in pending.items() if text not in self._inflight}
+        if mine:
+            task = asyncio.ensure_future(asyncio.wait_for(self._translate(mine), COMPILE_TIMEOUT_S))
+            for text in mine:
+                self._inflight[text] = task
+            task.add_done_callback(partial(self._finished, tuple(mine)))
+            waits.add(task)
+        done, _ = await asyncio.wait(waits, timeout=COMPILE_TIMEOUT_S)
+        if len(done) < len(waits):
+            log.warning("compile exceeded %.1fs; unfinished rules are dropped", COMPILE_TIMEOUT_S)
+
+    def _finished(self, texts: tuple[str, ...], task: asyncio.Future[None]) -> None:
+        for text in texts:
+            if self._inflight.get(text) is task:
+                del self._inflight[text]
+        if task.cancelled():
+            return
+        if isinstance(task.exception(), TimeoutError):  # also marks the exception as retrieved
+            log.warning("translation exceeded %.1fs", COMPILE_TIMEOUT_S)
+
     async def _translate(self, pending: dict[str, str]) -> None:
-        """Batch call first; rules that fail validation get one call each, in parallel."""
+        """Batch call first, with the whole budget: a live run showed a single batch on gemini-2.5-flash
+        can take 3-4 s and per-rule calls are no faster, so capping the batch only drops rules. Rules
+        that fail get one call each with what is left, at most MAX_PARALLEL_CALLS at a time."""
         started = time.monotonic()
         items = [{"id": rid, "text": text} for text, rid in pending.items()]
         failed = items
         try:
-            failed = await self._attempt(items, started)
-        except Exception as exc:  # noqa: BLE001 - Gemini/transport/parse errors fall through to retries
-            log.warning("batch compile failed: %s", exc)
+            failed = await self._attempt(items, started, COMPILE_TIMEOUT_S)
+        except Exception as exc:  # noqa: BLE001 - Gemini/transport/parse/timeout fall through to retries
+            log.warning("batch compile failed: %s", exc or type(exc).__name__)
         if failed:
-            results = await asyncio.gather(*(self._attempt([i], started) for i in failed),
-                                           return_exceptions=True)
-            for item, result in zip(failed, results):
+            results = await asyncio.gather(*(self._retry(i, started) for i in failed), return_exceptions=True)
+            for item, result in zip(failed, results, strict=True):
                 if isinstance(result, BaseException) or result:
                     log.warning("rule %s dropped after retry: %s", item["id"],
                                 result if isinstance(result, BaseException) else "invalid condition")
 
-    async def _attempt(self, items: list[dict[str, str]], started: float) -> list[dict[str, str]]:
+    async def _retry(self, item: dict[str, str], started: float) -> list[dict[str, str]]:
+        async with self._slots:
+            return await self._attempt([item], started, COMPILE_TIMEOUT_S)
+
+    async def _attempt(self, items: list[dict[str, str]], started: float, budget: float) -> list[dict[str, str]]:
         """One Gemini call for `items`; cache what validates; return the items that did not."""
-        remaining = max(0.5, COMPILE_TIMEOUT_S - (time.monotonic() - started))
+        remaining = max(MIN_CALL_S, budget - (time.monotonic() - started))
         text = await self._client.generate_json(self._system, build_user_prompt(items), remaining)
         whens = _parse_response(text, [i["id"] for i in items])
         failed = []
@@ -113,6 +146,10 @@ class GeminiRuleCompiler:
                 log.warning("rule %s rejected: %s", item["id"], problem)
                 failed.append(item)
         return failed
+
+
+def _pick(value: Any, allowed: frozenset[str], fallback: str) -> str:
+    return value if isinstance(value, str) and value in allowed else fallback
 
 
 def _well_formed(entry: Any) -> bool:

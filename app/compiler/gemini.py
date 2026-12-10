@@ -17,6 +17,11 @@ _RETRYABLE = {400, 404, 429, 500, 503}  # any other status (e.g. 401/403 bad key
 _HEDGE_AFTER_S = 1.8  # start the next model if the current one has not answered by then
 
 
+def _consume(task: "asyncio.Future[str]") -> None:
+    if not task.cancelled():
+        task.exception()
+
+
 class GeminiError(Exception):
     pass
 
@@ -53,7 +58,9 @@ class GeminiClient:
                 if queue and (not pending or len(pending) < 2):
                     # Start the next model now if nothing is running, else after the hedge delay.
                     model = queue.pop(0)
-                    pending.add(asyncio.ensure_future(self._call(model, body, headers, deadline)))
+                    task = asyncio.ensure_future(self._call(model, body, headers, deadline))
+                    task.add_done_callback(_consume)  # a loser's exception must never go unretrieved
+                    pending.add(task)
                 wait = min(_HEDGE_AFTER_S, max(0.05, deadline - time.monotonic())) if queue else \
                     max(0.05, deadline - time.monotonic())
                 done, pending = await asyncio.wait(pending, timeout=wait, return_when=asyncio.FIRST_COMPLETED)

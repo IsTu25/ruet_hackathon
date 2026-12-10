@@ -1,4 +1,7 @@
-"""Compiler under Gemini load (python-reviewer findings H1, H2, H3, M1, M2 on branch sbh)."""
+"""Compiler under Gemini load (python-reviewer findings H2, H3, M1, M2 on branch sbh).
+
+H1 (cap the batch at 60% of the budget) was tried and rejected: live Night 0 replays dropped both
+rules because gemini-2.5-flash needs 3-4 s for the batch and per-rule calls are no faster."""
 
 import asyncio
 import gc
@@ -49,13 +52,6 @@ class Client:
             return answer_for(user)
         finally:
             self.active -= 1
-
-
-async def test_slow_batch_leaves_budget_for_per_rule_fallback(monkeypatch):
-    """H1: a batch that uses its whole timeout must not starve the per-rule retries."""
-    monkeypatch.setattr(module, "COMPILE_TIMEOUT_S", 0.5)
-    result = await GeminiRuleCompiler(Client()).compile(ruleset(1, 2))
-    assert [r.id for r in result.rules] == ["R-1", "R-2"]
 
 
 async def test_per_rule_fallback_limits_concurrent_gemini_calls():

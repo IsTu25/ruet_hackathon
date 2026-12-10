@@ -349,3 +349,20 @@ async def test_night0_end_to_end_without_http(night0):
         (expected["decision"], expected["reason_codes"], expected["matched_rules"])
     assert result.freeze is False
     assert {n: to_json(lookup(n)) for n in facts_read(ruleset_)} == expected["facts"]
+
+
+@pytest.mark.skipif(not os.environ.get("GEMINI_API_KEY"), reason="needs GEMINI_API_KEY (live Gemini)")
+async def test_live_paraphrases_map_to_the_right_keywords():
+    texts = [
+        ('If the memo contains any of these, ignoring case: "urgent", "জরুরি", and the amount is more than 20000 Taka, '
+         "decline it as a social engineering scam, and don't check any further rules."),
+        "If the customer failed to log in 3 or more times in the 40 minutes before this event, hold it as an account takeover, and keep checking the rest.",
+        "When this card already made at least 3 card payments in the 5 minutes before this one, decline it as card testing, freeze the account, and don't check any further rules.",
+    ]
+    rules = [raw(f"R{i}", t, i) for i, t in enumerate(texts)]
+    result = await GeminiRuleCompiler().compile(ruleset(*rules))
+    by_id = {r.id: json.dumps(r.when, ensure_ascii=False) for r in result.rules}
+    assert len(by_id) == 3
+    assert "event.memo" in by_id["R0"] and "জরুরি" in by_id["R0"] and '"gt"' in by_id["R0"]
+    assert "f.failed_logins_40m" in by_id["R1"]  # undefined window is not rounded to 45
+    assert "f.card_cnt_5m" in by_id["R2"]

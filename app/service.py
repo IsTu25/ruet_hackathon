@@ -5,7 +5,7 @@ from typing import Any
 
 from app import pipeline
 from app.compiler.compiler import GeminiRuleCompiler
-from app.constants import MALFORMED_JSON, SESSION_START, UNKNOWN_SESSION
+from app.constants import INVALID_FIELD, MALFORMED_JSON, SESSION_START, UNKNOWN_SESSION
 from app.errors import ApiError
 from app.ledger import Ledger
 from app.models import CompiledRuleset
@@ -13,6 +13,7 @@ from app.sequencer import Sequencer
 from app.session import Session, SessionRegistry
 from app.validation import validate_accounts, validate_event
 
+FIRST_SEQ = 1
 registry = SessionRegistry()
 compiler: Any = GeminiRuleCompiler()   # RuleCompiler; tests swap it for FakeCompiler
 
@@ -21,7 +22,7 @@ async def decide(raw: bytes) -> tuple[int, dict]:
     """Answer one /decide call with (HTTP status, JSON body)."""
     try:
         payload = json.loads(raw)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         return 400, {"error": MALFORMED_JSON}
     if not isinstance(payload, dict):
         return 400, {"error": MALFORMED_JSON}
@@ -37,9 +38,13 @@ async def _decide(payload: dict[str, Any]) -> tuple[int, dict]:
     if session is None:
         if payload["type"] != SESSION_START:
             raise ApiError(400, UNKNOWN_SESSION)
+        if payload["seq"] != FIRST_SEQ:             # §6: seq 1 is always SESSION_START
+            raise ApiError(400, INVALID_FIELD)
         session = _new_session(payload)
         registry.add(session)
     validate_accounts(payload, session.account_ids)
+    if session.sequencer is None:                    # unreachable: set in _new_session
+        raise RuntimeError("session without sequencer")
     return await session.sequencer.submit(payload)
 
 

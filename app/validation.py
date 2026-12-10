@@ -169,11 +169,13 @@ _ENVELOPE: dict[str, Check] = {
 
 
 def validate_event(payload: dict[str, Any]) -> None:
-    """Envelope + per-type fields + enums + timestamps. Raises ApiError(400, ...)."""
-    _check_fields(payload, _ENVELOPE)
-    kind = payload["type"]
+    """type first (MISSING_FIELD / UNKNOWN_TYPE), then envelope, then per-type fields."""
+    kind = payload.get("type")
+    if kind is None:
+        raise _missing()
     if type(kind) is not str or kind not in EVENT_TYPES:
         raise ApiError(400, UNKNOWN_TYPE)
+    _check_fields(payload, _ENVELOPE)
     _check_fields(payload, _TYPE_FIELDS[kind], optional=_OPTIONAL)
 
 

@@ -62,6 +62,7 @@ async def test_unexpected_shape_raises():
 
 async def test_missing_key_raises_without_calling(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEYS", raising=False)
     def handler(request):
         raise AssertionError("must not call")
 

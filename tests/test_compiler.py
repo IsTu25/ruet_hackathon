@@ -331,7 +331,8 @@ async def test_rule_mentioning_undefined_keyword_keeps_literal_missing_fact():
     assert result.rules[0].when["fact"] == "f.failed_logins_40m"
 
 
-@pytest.mark.skipif(not os.environ.get("GEMINI_API_KEY"), reason="needs GEMINI_API_KEY (live Gemini)")
+@pytest.mark.skipif(os.environ.get("RUN_LIVE_GEMINI") != "1",
+                    reason="live Gemini test: run with RUN_LIVE_GEMINI=1 (depends on Google latency)")
 async def test_live_night0_texts_compile_to_documented_json():
     result = await GeminiRuleCompiler().compile(ruleset(raw("R-ATO-02", R1_TEXT)))
     assert result.rules and result.rules[0].when == ATO_02_WHEN
@@ -359,7 +360,8 @@ async def test_night0_end_to_end_without_http(night0):
     assert {n: to_json(lookup(n)) for n in facts_read(ruleset_)} == expected["facts"]
 
 
-@pytest.mark.skipif(not os.environ.get("GEMINI_API_KEY"), reason="needs GEMINI_API_KEY (live Gemini)")
+@pytest.mark.skipif(os.environ.get("RUN_LIVE_GEMINI") != "1",
+                    reason="live Gemini test: run with RUN_LIVE_GEMINI=1 (depends on Google latency)")
 async def test_live_paraphrases_map_to_the_right_keywords():
     texts = [
         ('If the memo contains any of these, ignoring case: "urgent", "জরুরি", and the amount is more than 20000 Taka, '

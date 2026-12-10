@@ -1,4 +1,4 @@
-"""Balances, reservations, freezes, analyst capacity (Person A). Plan: §10.1, §10.3–10.5.
+"""Balances, reservations, freezes, analyst capacity (Person A). Plan: §10.1, §10.3-10.5.
 
 Mutated only from the night's single drain task (one event at a time), so no locking is needed.
 """

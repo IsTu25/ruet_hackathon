@@ -3,6 +3,7 @@
 All mutation of a Session happens inside its sequencer's single drain task (one event at a time).
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -20,7 +21,8 @@ class Session:
     ruleset: CompiledRuleset
     sequencer: Sequencer | None = None
     history: list[StoredEvent] = field(default_factory=list)      # processed events, seq order
-    money_events: dict[int, tuple[dict[str, Any], str]] = field(default_factory=dict)  # seq -> (payload, decision)
+    # seq -> (payload, final decision) of every processed money event
+    money_events: dict[int, tuple[Mapping[str, Any], str]] = field(default_factory=dict)
     confirmed_fraud_payees: set[str] = field(default_factory=set)
 
 

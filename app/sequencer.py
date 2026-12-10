@@ -63,10 +63,10 @@ class Sequencer:
 
     def _kick(self) -> None:
         """Start draining if the next seq is here; otherwise make sure a gap timer runs."""
-        if self._drain_task is None or self._drain_task.done():
-            if self.next_seq in self._pending:
-                self._drain_task = asyncio.create_task(self._drain())
-                return
+        idle = self._drain_task is None or self._drain_task.done()
+        if idle and self.next_seq in self._pending:
+            self._drain_task = asyncio.create_task(self._drain())
+            return
         self._arm_timer()
 
     async def _drain(self) -> None:
@@ -76,6 +76,11 @@ class Sequencer:
             response = INTERNAL_ERROR
             try:
                 response = await self._handler(payload)
+            except asyncio.CancelledError:
+                task = asyncio.current_task()
+                if task is not None and task.cancelling():
+                    raise                           # real cancellation of the drain task
+                log.exception("handler raised CancelledError on seq %s", seq)
             except Exception:
                 log.exception("handler failed on seq %s", seq)
             finally:

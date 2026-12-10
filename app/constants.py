@@ -29,7 +29,8 @@ EVENT_TYPES = MONEY_TYPES | frozenset({
 })
 
 # --- Enums (§7.4, §7.5) ------------------------------------------------------
-RAILS = frozenset({"NPSB", "BEFTN", "RTGS", "INTERNAL"})
+INTERNAL_RAIL = "INTERNAL"
+RAILS = frozenset({"NPSB", "BEFTN", "RTGS", INTERNAL_RAIL})
 ENTRY_MODES = frozenset({"ONLINE", "POS"})
 VERDICTS = frozenset({"FRAUD", "LEGIT"})
 SEGMENTS = frozenset({"STUDENT", "SALARIED", "BUSINESS", "ELDERLY", "EXPAT_FAMILY", "GENERAL"})

@@ -39,9 +39,9 @@ async def test_non_retryable_status_stops():
 
     def handler(request):
         calls.append(1)
-        return httpx.Response(400)
+        return httpx.Response(403)
 
-    with pytest.raises(GeminiError, match="HTTP 400"):
+    with pytest.raises(GeminiError, match="HTTP 403"):
         await client_with(handler).generate_json("s", "u", 1)
     assert len(calls) == 1
 
@@ -59,9 +59,36 @@ async def test_unexpected_shape_raises():
         await client_with(lambda r: httpx.Response(200, json={"candidates": []})).generate_json("s", "u", 1)
 
 
-async def test_missing_key_raises_without_calling():
+async def test_missing_key_raises_without_calling(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     def handler(request):
         raise AssertionError("must not call")
 
     with pytest.raises(GeminiError, match="GEMINI_API_KEY"):
         await client_with(handler, key="").generate_json("s", "u", 1)
+
+
+async def test_slow_primary_is_hedged_by_the_next_model(monkeypatch):
+    import asyncio
+
+    import app.compiler.gemini as module
+
+    monkeypatch.setattr(module, "_HEDGE_AFTER_S", 0.05)
+
+    async def handler(request):
+        if "m1:" in str(request.url):
+            await asyncio.sleep(2)
+        return ok("fast")
+
+    assert await client_with(handler).generate_json("s", "u", 3) == "fast"
+
+
+async def test_overall_deadline_is_respected():
+    import asyncio
+
+    async def handler(request):
+        await asyncio.sleep(5)
+        return ok("late")
+
+    with pytest.raises(GeminiError):
+        await asyncio.wait_for(client_with(handler).generate_json("s", "u", 0.5), 2)

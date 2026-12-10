@@ -159,3 +159,49 @@ async def test_cooling_model_is_still_a_last_resort():
     c = client_with(handler)
     assert await c.generate_json("s", "u", 2) == "from m2"     # m1 429 -> cooling
     assert await c.generate_json("s", "u", 2) == "from m1"     # m2 503: cooling m1 is still tried
+
+
+# --- key pool: GEMINI_API_KEYS, each model tried on every key before the next model ------------------
+def keyed_client(handler, keys=("k1", "k2"), models=("m1", "m2")):
+    c = GeminiClient(api_keys=keys, models=models)
+    c._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return c
+
+
+def lane(request):
+    model = str(request.url).split("/models/")[1].split(":")[0]
+    return f"{model}/{request.headers['x-goog-api-key']}"
+
+
+async def test_rate_limited_key_moves_to_next_key_on_same_model():
+    calls = []
+
+    def handler(request):
+        calls.append(lane(request))
+        return httpx.Response(429) if lane(request) == "m1/k1" else ok("fine")
+
+    c = keyed_client(handler)
+    assert await c.generate_json("s", "u", 2) == "fine"
+    assert await c.generate_json("s", "u", 2) == "fine"
+    assert calls == ["m1/k1", "m1/k2", "m1/k2"]       # k1 cooling on m1 after its 429
+
+
+async def test_forbidden_key_is_skipped_when_other_keys_exist():
+    calls = []
+
+    def handler(request):
+        calls.append(lane(request))
+        return httpx.Response(403) if lane(request).endswith("/k1") else ok("fine")
+
+    c = keyed_client(handler)
+    assert await c.generate_json("s", "u", 2) == "fine"
+    assert await c.generate_json("s", "u", 2) == "fine"
+    assert calls == ["m1/k1", "m1/k2", "m1/k2"]
+
+
+def test_keys_come_from_gemini_api_keys(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEYS", " a, b,,a ")
+    monkeypatch.setenv("GEMINI_API_KEY", "c")
+    assert GeminiClient()._keys == ("a", "b")
+    monkeypatch.delenv("GEMINI_API_KEYS")
+    assert GeminiClient()._keys == ("c",)

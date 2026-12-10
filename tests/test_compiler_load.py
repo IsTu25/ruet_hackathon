@@ -164,3 +164,10 @@ async def test_bad_key_is_not_retried():
     client.generate_json = forbidden  # type: ignore[method-assign]
     await GeminiRuleCompiler(client).compile(ruleset(1, 2))
     assert client.calls == 1
+
+
+async def test_batch_calls_from_many_nights_are_limited_too():
+    client = Client(batch_hangs=False, delay=0.05)
+    compiler = GeminiRuleCompiler(client)
+    await asyncio.gather(*(compiler.compile(ruleset(n)) for n in range(1, 9)))   # 8 nights, 8 distinct rules
+    assert client.calls == 8 and client.peak <= 3

@@ -115,3 +115,32 @@ async def test_lite_models_are_sent_without_thinking_config():
 def test_default_chain_uses_models_that_answer_for_the_key(monkeypatch):
     monkeypatch.delenv("GEMINI_MODEL", raising=False)
     assert GeminiClient(api_key="k")._models == ("gemini-3.5-flash", "gemini-flash-lite-latest")
+
+
+# --- quota saver: a model that said 429 is skipped for a while ---------------------------------------
+async def test_rate_limited_model_is_skipped_on_the_next_call():
+    calls = []
+
+    def handler(request):
+        model = "m1" if "m1:" in str(request.url) else "m2"
+        calls.append(model)
+        return httpx.Response(429) if model == "m1" else ok("fine")
+
+    c = client_with(handler)
+    assert await c.generate_json("s", "u", 2) == "fine"
+    assert await c.generate_json("s", "u", 2) == "fine"
+    assert calls == ["m1", "m2", "m2"]     # m1 cooling down after its 429
+
+
+async def test_all_models_cooling_down_are_still_tried():
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        return httpx.Response(429)
+
+    c = client_with(handler)
+    for _ in range(2):
+        with pytest.raises(GeminiError):
+            await c.generate_json("s", "u", 2)
+    assert len(calls) == 4                 # better to try than to drop the rules unasked

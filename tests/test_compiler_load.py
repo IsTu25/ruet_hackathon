@@ -105,3 +105,34 @@ async def test_hedged_failures_leave_no_unretrieved_task_exceptions(monkeypatch)
     finally:
         loop.set_exception_handler(old)
     assert not [c for c in seen if "never retrieved" in str(c.get("message", ""))]
+
+
+# --- quota saver: an API error (429/503/transport) is not a translation problem -------------------
+async def test_api_error_on_batch_retries_the_batch_once_not_every_rule():
+    client = Client(batch_hangs=False, batch_fails=True)
+    client_single_fails = GeminiError("HTTP 429")
+
+    async def always_fails(system, user, timeout_s):
+        client.calls += 1
+        raise client_single_fails
+
+    client.generate_json = always_fails  # type: ignore[method-assign]
+    result = await GeminiRuleCompiler(client).compile(ruleset(1, 2, 3, 4, 5))
+    assert result.rules == ()
+    assert client.calls == 2              # one batch + one batch retry, not 1 + 5 per-rule calls
+
+
+async def test_batch_retry_after_api_error_compiles_every_rule():
+    client = Client(batch_hangs=False)
+    answers = [GeminiError("HTTP 503")]
+
+    async def flaky(system, user, timeout_s):
+        client.calls += 1
+        if answers:
+            raise answers.pop()
+        return answer_for(user)
+
+    client.generate_json = flaky  # type: ignore[method-assign]
+    result = await GeminiRuleCompiler(client).compile(ruleset(1, 2, 3))
+    assert [r.id for r in result.rules] == ["R-1", "R-2", "R-3"]
+    assert client.calls == 2

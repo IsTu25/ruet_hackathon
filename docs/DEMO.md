@@ -43,20 +43,23 @@ condition.** Everything that decides money, order and fraud verdicts is ordinary
 `main.py`, `service.py`, `validation.py`, `session.py`, `sequencer.py`, `ledger.py`, `pipeline.py`,
 `tools/replay.py`. Handles validation, concurrency across simultaneous nights, out-of-order and
 duplicate delivery, the ledger (balances, holds, hold capacity, freezes, analyst verdicts) and the
-response shape.
+response shape. After a whole-project review it also enforces resource limits (request body ≤ 1 MB,
+reorder buffer ≤ 10 000 seqs ahead, idle nights evicted after 6 h so a 48 h grading run fits in RAM),
+survives a crashing compiler or rule engine (falls back to the ruleset default so the ledger stays
+consistent) and pins dependency versions (`requirements.txt`).
 
 ### 2.2 Person B — "the brain" (rules, facts, Gemini)
 | Module | What it does |
 |---|---|
 | `app/compiler/outcome.py` | Reads **decision, reason, freeze, stop** from the rule's English by regex on the fixed words ("decline it", "as an account takeover", "freeze the account", "don't check any further rules"). Quoted text is ignored so a memo like `"hold it"` can't confuse it. **No AI.** |
 | `app/compiler/prompt.py` | Builds the Gemini prompt from the keyword table (`keywords.py`), so the prompt can't drift from the code. Rules: translate literally, add nothing, keep undefined names (`f.failed_logins_40m`) instead of rounding to a defined one. |
-| `app/compiler/gemini.py` | Gemini REST client: model fallback (`gemini-2.5-flash` → `gemini-3.5-flash`), a slow model is hedged after 1.8 s, thinking off, round-robin over several keys (`GEMINI_API_KEYS`). |
+| `app/compiler/gemini.py` | Gemini REST client. Models: `gemini-3.5-flash`, then `gemini-flash-lite-latest` (`gemini-2.5-flash` is 404 for our key). A slow model is hedged by the other one after 1.8 s; thinking is off (lite models get no `thinkingConfig`). **Key pool** (`GEMINI_API_KEYS=k1,k2,…`): lanes interleave models and keys; a lane that answers 404/429 cools down for 60 s, a bad key (401/403) is skipped for an hour when other keys exist. |
 | `app/compiler/validate.py` | Checks the returned condition (operators, value types, nesting ≤ 5) and **cross-checks it against the text**: every number said must appear in the condition (as a value or inside a fact name like `f.out_count_10m`), every number in the condition must be said, every `"quoted string"` must be a value. A mismatch → retry that rule once → drop it. |
-| `app/compiler/compiler.py` | One Gemini call per ruleset (enabled, uncached rules only); cache by rule text; identical texts from concurrent nights share one call; a 5 s cap; **never raises** — worst case the new ruleset runs on its default. |
+| `app/compiler/compiler.py` | One Gemini call per ruleset (enabled, uncached rules only); cache by rule text; identical texts from concurrent nights share one call; at most 3 Gemini calls in flight across all nights; an API error (429/503) retries the whole batch once instead of fanning out per rule (saves quota); a 5 s cap; **never raises** — worst case the new ruleset runs on its default. |
 | `app/compiler/seed.py` | The three Night 0 rule texts pre-compiled (no AI call needed). Each is tested against its own text. |
 | `app/features.py` | All 61 `f.*` keywords as one declarative table + one generic engine (windows with both ends included, "current event also counts", strict key matching, distinct counts where `"7"`, `7` and `true` differ, "latest event" lookups with no fallback). |
 | `app/facts.py` | `event.<path>` lookup (null → missing, `""` present) and the 8 built-ins (`account.balance`, `txn.hour` in Dhaka time, `counterparty.is_new`, `…first_seen_days`, `…confirmed_fraud`, `…mins_since_beneficiary_add`, …), memoised per event. |
-| `app/evaluator.py` | All 10 operators with strict types (a boolean is never a number; missing or wrong type → false, even for `neq`/`not_in`; `not` flips it), `all`/`any`/`not`, priority-then-id ordering, stop rules, multi-match combination, `facts_read`. |
+| `app/evaluator.py` | All 10 operators with strict types (a boolean is never a number; missing or wrong type → false, even for `neq`/`not_in`; `not` flips it), `all`/`any`/`not`, priority-then-id ordering, stop rules, `facts_read`. When several rules match, the strictest decision wins (DECLINE > HOLD > APPROVE); per the organizers' clarification `reason_codes` come only from matched rules **with that winning decision**, while `matched_rules` lists every match. |
 
 ## 3. Worked example — Night 0 (P-03), seq 6
 
@@ -121,13 +124,13 @@ Verified on **2026-12-10**:
 |---|---|---|
 | `GET /health` on Render | ✅ live | HTTP 200 `{"status":"ok"}` |
 | Night 0 replay against the public Render URL | ✅ live, 7/7 events match field-for-field | `python tools/replay.py Night_Watch_Night_0.json https://night-watch-jcsv.onrender.com` |
-| Validation errors, out-of-order, duplicates, stale seq, ledger, holds, freezes, verdicts | ✅ covered by tests + the replay | `pytest` — 367 passed, 2 skipped, 97 % coverage |
+| Validation errors, out-of-order, duplicates, stale seq, ledger, holds, freezes, verdicts, resource limits | ✅ covered by tests + the replay | `pytest` — 369 passed, 2 skipped, 97 % coverage (the 2 skips are live-Gemini tests that need a key) |
 | Features / facts / evaluator for every keyword | ✅ one or more tests per keyword | `tests/test_features.py`, `test_facts.py`, `test_evaluator.py` |
 | Night 0 rules compiled **without** AI | ✅ live (seeded cache) | `app/compiler/seed.py` |
-| **Gemini compiling a new, unseen rule** | ⚠️ works, but depends on quota | Live tests passed against real Gemini (Night 0 texts and paraphrases: social-engineering rule, undefined 40-minute window kept literal, card-count rule picked `f.card_cnt_5m`). The free-tier key returned HTTP 429 after heavy testing; with the key exhausted, unseen rules are dropped and the night runs on the default. Needs a paid/valid key on Render for unseen texts. |
+| **Gemini compiling a new, unseen rule** | ⚠️ works, but depends on quota | Live tests passed against real Gemini (Night 0 texts and paraphrases: social-engineering rule, undefined 40-minute window kept literal, card-count rule picked `f.card_cnt_5m`). The free-tier key returned HTTP 429 after heavy testing. Mitigations now in the code: seeded Night 0 rules, shared in-flight compiles, a 3-call global limit, a key pool and 60 s model cool-downs. If every lane is exhausted, unseen rules are dropped and the night runs on the default. A paid key (or several free ones in `GEMINI_API_KEYS`) on Render is still recommended. |
 | Rule compilation for paraphrases beyond our samples | ⚠️ only a handful tested | The cross-check catches wrong numbers/strings, not a wrong operator choice (e.g. `gt` vs `gte`); the prompt covers the §1.7 conventions but hidden rulesets are untested. |
 | Own rule parser instead of AI | ❌ not built | Judged too risky: wrong parses would pass silently. Considered and rejected; see `README.md` assumptions. |
-| `/ecc:security-scan` of the whole repo | ❌ not run | Manual check only: the API key lives in an env var, is sent as a header, never logged or committed. |
+| Security / code review | ✅ done by the team (ECC python-reviewer and a whole-project security pass) | Findings fixed: request-size and reorder-buffer limits, idle-night eviction, pinned dependencies. The API key lives in an env var, is sent as a header, and is never logged or committed. |
 
 ## 6. Credits — tools, data and code we used
 
@@ -135,14 +138,15 @@ Verified on **2026-12-10**:
   `Night_Watch_Night_0.json` (the example night we replay).
 - **Language / runtime:** Python 3.12, **FastAPI** + **uvicorn**, **httpx** (Gemini REST calls),
   `asyncio`.
-- **AI model:** **Google Gemini** (`gemini-2.5-flash`, fallback `gemini-3.5-flash`) via the
+- **AI model:** **Google Gemini** (`gemini-3.5-flash`, fallback `gemini-flash-lite-latest`) via the
   Gemini API — used only to translate English rule conditions to JSON.
 - **Testing:** pytest, pytest-asyncio, pytest-cov, ruff (lint).
 - **Deploy:** **Render** free web service (auto-deploys `main`), UptimeRobot `/health` pings.
 - **AI coding assistant:** **Claude Code** (Anthropic) helped write and review code and tests for
-  both team members; design decisions are recorded in `.claude/plans/night-watch.plan.md`.
+  both team members. Person A worked test-first (red/green evidence in `.claude/tdd/person-a.tdd.md`
+  and the commit messages); design decisions are recorded in `.claude/plans/night-watch.plan.md`.
 - **Our own code:** everything under `app/`, `tools/`, `tests/`, written by the two team members
-  (Person A: bank side, Person B: rule engine side) with the assistant above. No third-party
+  (Person A: bank side, Person B: rule engine side; each reviewed the other's work and the whole repo) with the assistant above. No third-party
   fraud/rule-engine libraries were used.
 
 ## 7. Reproduce it
@@ -154,7 +158,8 @@ GEMINI_API_KEY=… make run                    # http://localhost:8000
 python tools/replay.py Night_Watch_Night_0.json http://localhost:8000
 python tools/replay.py Night_Watch_Night_0.json https://night-watch-jcsv.onrender.com
 ```
-Environment: `GEMINI_API_KEY` (or comma-separated `GEMINI_API_KEYS`), optional `GEMINI_MODEL`.
+Environment: `GEMINI_API_KEY` (or comma-separated `GEMINI_API_KEYS` for a key pool), optional
+`GEMINI_MODEL` (Render sets `gemini-3.5-flash`). Deployed from `render.yaml`; Render auto-deploys `main`.
 
 ## 8. Suggested demo script (≈ 3 min)
 
@@ -164,4 +169,4 @@ Environment: `GEMINI_API_KEY` (or comma-separated `GEMINI_API_KEYS`), optional `
    `R-ATO-03`, the facts, balance 65 000.
 4. *(30 s)* Show a "literal" case: the 40-minute rule stays unmatched; explain the cross-check.
 5. *(30 s)* Be explicit about limits (§5): unseen rules need a working Gemini key; Night 0 runs
-   even without one thanks to the seeded rules.
+   even without one thanks to the seeded rules; no rule parser of our own.

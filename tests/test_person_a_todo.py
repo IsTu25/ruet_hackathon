@@ -16,13 +16,14 @@ TODO = [
     "400 does not consume the seq",
     # sequencer
     "Night 0 ooo wave [4, 3] -> both ACK, history in seq order",
-    "duplicate same payload -> identical stored response (also a 422)",
+    "duplicate same payload -> identical stored response",
     "duplicate different payload -> 409 PAYLOAD_MISMATCH",
     "duplicate of a buffered / in-flight seq -> same future",
     "missing seq -> after gap_timeout_ms the later seq is processed; late copy -> 409 STALE_SEQ",
     "two consecutive lost seqs are given up in one timeout",
     "a received seq still processing is never given up",
     "two sessions run concurrently without sharing state",
+    "handler raises on seq N -> N answered with JSON error, N+1.. still processed (v4 #25)",
     # ledger + pipeline (§10)
     "money in credits even a frozen account -> APPROVE [NONE]",
     "frozen account -> DECLINE [ACCOUNT_FROZEN], matched_rules []",
@@ -33,7 +34,7 @@ TODO = [
     "verdict FRAUD on open hold releases; LEGIT captures (+ INTERNAL credit)",
     "verdict FRAUD on a TRANSFER marks payee confirmed_fraud",
     "approved INTERNAL transfer credits receiver immediately",
-    "RULES_UPDATE 422 keeps previous ruleset; SESSION_START 422 -> default only",
+    "SESSION_START / RULES_UPDATE always 200 ACK, even when compiler drops every rule (v4 #21)",
 ]
 
 

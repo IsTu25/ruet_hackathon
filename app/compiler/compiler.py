@@ -1,8 +1,10 @@
-"""English ruleset -> CompiledRuleset (Person B). Plan: Compiler section + review fixes 12, 13, 14.
+"""English ruleset -> CompiledRuleset (Person B). Plan: Compiler section + v3 #12-14 + v4 #21-24.
 
-- one Gemini call per ruleset, only enabled rules not in the cache (cache key = rule text)
-- validate output (ops, value types, enums, freeze only on DECLINE, nesting <= MAX_NESTING)
-- invalid -> one retry within COMPILE_TIMEOUT_S -> else raise CompilationFailed
+- outcome (decision/reason/freeze/stop) by regex on the fixed §1.7 words (outcome.py) — not the LLM
+- condition by Gemini: one call per ruleset (enabled, uncached rules; cache key = rule text)
+- validate (ops, value types, nesting <= MAX_NESTING) + cross-check numbers / quoted strings vs text
+- invalid -> per-rule retry -> drop the rule; all within COMPILE_TIMEOUT_S
+- compile() NEVER raises: always returns the new version/default/ids/priorities/enabled
 - disabled rules are kept with enabled=False and an empty condition (never evaluated)
 """
 

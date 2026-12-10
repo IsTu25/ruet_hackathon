@@ -59,7 +59,7 @@ Greenfield: no existing code. Conventions set here:
 11. **CRITICAL — no FastAPI auto-validation on `/decide`.** A pydantic body model makes FastAPI answer its own `422` for bad input, which the grader counts as a failure. Read the raw body (`await request.body()`), `json.loads` it ourselves, and return only our own 400/409/422 codes.
 12. **Gemini free-tier rate limits (requests per minute)**: one call **per ruleset** (not per rule), containing only rules that are enabled and not already cached; return a JSON array keyed by rule id. On HTTP 429, back off and retry only while still within the 5 s cap.
 12b. **Measured with the key (2026-12-10)**: `gemini-2.5-flash` → 200 in ~1.0 s; `gemini-3.8-flash` and `gemini-flash-latest` → 503 "high demand". Default `GEMINI_MODEL=gemini-2.5-flash`, fall back to `gemini-2.5-flash-lite` on 503/429.
-13. **Disabled rules are not compiled** (they are "skipped completely"), which saves time and quota and avoids a 422 caused by a rule that never runs.
+13. **Disabled rules are not compiled** (they are "skipped completely"), which saves time and quota.
 14. **Undefined keywords stay undefined.** "failed logins in the 40 minutes before" must compile to `f.failed_logins_40m` (not in the table, so it reads as missing), never be rounded to `_45m`. Same for any count or risk score the table lacks. Prompt + validator enforce it.
 15. **Gap expiry gives up every missing seq below the lowest buffered seq at once** (two lost events in a row ≠ 3 s wait). A late copy of any of them → 409 `STALE_SEQ`.
 16. **Duplicate of an in-flight seq** (received, being processed, not yet answered) awaits the same future, exactly like a buffered one.
@@ -70,6 +70,26 @@ Greenfield: no existing code. Conventions set here:
     - live ruleset empty (failed SESSION_START): `facts: {}`.
 19. **Render free tier = 0.1 CPU / 512 MB**: feature scans stay linear per event over one night's history (small); no heavy dependencies.
 20. **Consistency**: `reason_codes` rule is the one below (line in Pipeline §4 now points here).
+
+## Plan v4 — external review folded in (BINDING: supersedes anything above that conflicts)
+21. **Never answer 422.** Valid `SESSION_START` / `RULES_UPDATE` → always 200 ACK (§1.8: "never the expected answer"; later events are graded against the correct rules either way, so 422 only loses the event's own checks). `compiler.compile()` never raises:
+    - adopt the new ruleset's exact JSON (version, default, ids, priorities, enabled) every time;
+    - a rule that cannot be compiled is **dropped** (never matches, its facts unknown) and logged as WARNING;
+    - all rules fail → the new ruleset with zero rules + its default (not the previous ruleset).
+    `CompilationFailed` stays only as an internal exception inside `app/compiler/`.
+22. **Outcome parsed deterministically, not by the LLM.** Regex on the §1.7 fixed words:
+    - decision: `approve it` / `hold it` / `decline it` (any inflection: "decline it", "hold it for the analysts")
+    - reason: `account takeover`, `mule activity`, `social engineering scam`, `card testing`, `dormant reactivation`, `no fraud reason`
+    - freeze: `freeze the account`; stop: `don't check any further rules` (true) / `keep checking the rest` (false)
+    Gemini returns only the `when` condition; if its outcome disagrees with the regex, the regex wins.
+23. **Cross-check every compiled condition against the text** (reject → per-rule retry → drop):
+    - every number in the text appears in the condition, either as a `value` or inside a fact name (`10 minutes` → `f.out_count_10m`); no number in the condition that is not in the text;
+    - every double-quoted string in the text appears as a value; every fact is `is_defined()` or a literal undefined name.
+24. **Gemini quota**: one call per ruleset (enabled + uncached rules) → if the batch is invalid, one call per failed rule → model fallback `gemini-2.5-flash` → `gemini-2.5-flash-lite`; all inside the 5 s cap. Check real limits in AI Studio → Rate limits before deploying. Optional (not free): enabling billing (Tier 1) removes the quota risk for cents.
+25. **Sequencer is exception-safe.** Per-event processing in `try/finally`: the event's future is always resolved and `next_seq` always advances, even if the handler throws (log the exception, answer that one event with a JSON error body). One bug must never stall the rest of the night.
+26. **One test per feature keyword**, spec table copied from the PDF (traps: `card_cnt_5m`/`card_count_10m`/`card_txn_15m`/`card_30m`; `out_cnt_60m` exists but `out_count_60m` does not; `failed_25m` vs `failed_logins_{N}m`; `cash_count_60m` keyed by customer vs `cash_max_45m` by account; `dev_*` by device; include-current only for agents_90m, card_max_120m, cp_senders_30m, out_sum_30m_inc, senders_15m, senders_to_cp_60m — and only if the current event qualifies). The prompt is generated from `keywords.py` so they never drift.
+27. **Facts never shrink on stop**: `facts_read(ruleset)` covers every enabled compiled rule, whether or not a stop rule fired. (Already true; keep it.)
+28. **Priorities if time runs short**: early Render deploy → Night 0 replay green → deterministic modules → compiler hardening → extra nights → coverage gate (drop first).
 
 ### Still unspecified (decide, test, document in README)
 - Several matching rules, no stop: final decision = most severe (DECLINE > HOLD > APPROVE); `reason_codes` = reasons of matched rules in evaluation order, deduped, `NONE` dropped when a fraud reason is present. Default used only when nothing matches.
@@ -86,8 +106,8 @@ Greenfield: no existing code. Conventions set here:
 5. 400s: no state change, not stored, seq not consumed. Extra unknown fields ignored.
 
 ### Sequencer (per session, under `asyncio.Lock`)
-- `SESSION_START` (seq 1) creates the session, compiles `config.rules`; 422 → session exists with **no rules** (default decision). Stored like any response.
-- seq already answered: same payload → return stored response (incl. 422); different payload → 409 `PAYLOAD_MISMATCH`. Payload compare = canonical JSON **excluding `received_at`** (network-dependent; Night 0 has no duplicates, so this stays an assumption).
+- `SESSION_START` (seq 1) creates the session, compiles `config.rules` (never fails, see v4 #21), answers ACK. Stored like any response.
+- seq already answered: same payload → return stored response; different payload → 409 `PAYLOAD_MISMATCH`. Payload compare = canonical JSON **excluding `received_at`** (network-dependent; Night 0 has no duplicates, so this stays an assumption).
 - seq received but not yet answered (buffered or in-flight): same payload → await the same future; different → 409.
 - seq < `next_seq` and was given up → 409 `STALE_SEQ`.
 - seq == `next_seq` → process, then drain consecutive buffered seqs.
@@ -121,7 +141,7 @@ Greenfield: no existing code. Conventions set here:
 - One Gemini call per ruleset covering only its enabled, uncached rules; hard timeout 5 s total; cache `text → compiled` (process-wide).
 - Prompt carries: condition grammar, operators, §1.7 conventions (boundaries, "either…or", "both…and", "is none of", type naming like "the number 1"), outcome words, full keyword list, the Night 0 example.
 - Output validated: known ops, value types, decision/reason enums, freeze only on DECLINE, nesting ≤ 5. Unknown fact names → kept but evaluate as missing and not echoed.
-- Invalid output → one retry → else 422 `COMPILATION_FAILED` (SESSION_START: no rules; RULES_UPDATE: previous ruleset stays). seq is consumed either way.
+- Outcome by regex (v4 #22); condition by Gemini, cross-checked (v4 #23); invalid → per-rule retry → rule dropped. Always ACK, never 422 (v4 #21).
 
 ## Tasks (TDD order — each: write failing test, implement, green)
 1. **Scaffold**: requirements, app skeleton, `/health`, error handler, pytest config. *Validate*: `pytest -q`.
@@ -148,7 +168,8 @@ python tools/replay.py Night_Watch_Night_0.json https://<render-url>
 ## Risks
 | Risk | Likelihood | Mitigation |
 |---|---|---|
-| LLM mistranslates a rule | High | strict prompt + validator + cache; test paraphrases; temperature 0 |
+| LLM mistranslates a rule | High | regex outcome, number/quote cross-check, validator, cache; test paraphrases; temperature 0 |
+| Handler exception stalls a night | Medium | try/finally in sequencer (v4 #25) |
 | Gemini free-tier rate limit / latency | Medium–High | Flash model, one call per ruleset, text cache, 429 backoff inside 5 s cap |
 | FastAPI default 422 on bad bodies | High if ignored | raw-body parsing on `/decide`, tested with malformed JSON |
 | Multi-match decision/reason combination unspecified | Medium | severity-max + ordered reasons; adjust if Night 0/spec contradicts |

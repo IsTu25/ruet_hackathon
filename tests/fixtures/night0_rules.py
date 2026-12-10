@@ -1,9 +1,9 @@
 """FakeCompiler: Night 0 rules hard-coded from Rule Language §1.7, so Person A can test the
-pipeline end-to-end before Person B's Gemini compiler exists. Unknown text -> CompilationFailed."""
+pipeline end-to-end before Person B's Gemini compiler exists.
+Like the real compiler it never raises (plan v4 #21): unknown text -> that rule is dropped."""
 
 from typing import Any
 
-from app.errors import CompilationFailed
 from app.models import CompiledRule, CompiledRuleset
 
 ATO_02_WHEN = {"all": [
@@ -36,7 +36,7 @@ class FakeCompiler:
         for raw in raw_ruleset["rules"]:
             match = next((v for k, v in _KNOWN.items() if raw["text"].startswith(k)), None)
             if match is None:
-                raise CompilationFailed(raw["id"])
+                continue  # dropped: never matches
             when, decision, reason, freeze, stop = match
             rules.append(CompiledRule(raw["id"], raw["priority"], raw["enabled"],
                                       when, decision, reason, freeze, stop))

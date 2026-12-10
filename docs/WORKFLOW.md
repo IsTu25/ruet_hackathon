@@ -15,7 +15,8 @@ Full spec decisions: [.claude/plans/night-watch.plan.md](../.claude/plans/night-
 ### The contract between A and B
 ```python
 # B provides — A calls these from pipeline.py
-compiler: RuleCompiler            # await compiler.compile(raw_ruleset) -> CompiledRuleset | raises CompilationFailed
+compiler: RuleCompiler            # await compiler.compile(raw_ruleset) -> CompiledRuleset; NEVER raises
+                                  # (failed rules are dropped). A always answers ACK — never 422.
 make_lookup(ctx: FactContext)     # -> Callable[[str], Any]; returns MISSING when absent; memoised per event
 evaluate(ruleset, lookup)         # -> EvalResult(decision, reason_codes, matched_rules, freeze)
 facts_read(ruleset)               # -> tuple[str, ...] built-ins/features read by enabled rules (for "facts")
@@ -27,6 +28,17 @@ StoredEvent(seq, type, ts, body)  # history = processed events before this one, 
 Until B is done, A uses `tests/fixtures/night0_rules.py::FakeCompiler` (Night 0 rules hard-coded);
 until A is done, B tests with hand-built `FactContext`s. Nobody waits for anybody.
 
+## Binding rules from plan v4 (read before coding)
+| # | Rule | Owner |
+|---|---|---|
+| 21 | Valid `SESSION_START` / `RULES_UPDATE` → always 200 ACK, never 422. New ruleset JSON is always adopted; uncompilable rules are dropped. | A (pipeline) + B (compiler) |
+| 22 | Outcome (decision, reason, freeze, stop) parsed by **regex** from the fixed §1.7 words; Gemini only produces the `when` condition. | B |
+| 23 | Cross-check each condition against its text: every number (as value or inside a fact name like `f.out_count_10m`) and every quoted string must match. Reject → retry that rule → drop. | B |
+| 24 | Gemini: 1 call per ruleset (enabled + uncached) → per-rule retry → `flash` → `flash-lite`; all within 5 s. Check quota in AI Studio. | B |
+| 25 | Sequencer `try/finally`: every future resolves and `next_seq` advances even if the handler throws. | A |
+| 26 | One test per feature keyword; copy the spec table exactly (near-duplicate names, keys, include-current). | B |
+| 28 | If late: deploy → Night 0 green → deterministic modules → compiler hardening → extra nights → coverage (drop first). | both |
+
 ## Timeline
 
 | Time | Person A | Person B | Sync |
@@ -34,8 +46,8 @@ until A is done, B tests with hand-built `FactContext`s. Nobody waits for anybod
 | 18:30–18:45 | Pull skeleton, `make setup`, create Render service from repo, deploy skeleton (`/health`) | Pull skeleton, `make setup`, read keyword table again | **Skeleton deployed = Render risk gone** |
 | 18:45–19:30 | `validation.py` (all §8.4 400s) | `features.py` (declarative table, all features) | |
 | 19:30–20:15 | `session.py` + `sequencer.py` (ooo, dupes, gap, STALE) | `facts.py` (built-ins) + `evaluator.py` | **20:15 merge #1**: replay Night 0 with FakeCompiler |
-| 20:15–21:00 | `ledger.py` + `pipeline.py` (§10.2, verdicts, freeze, capacity) | `compiler/` (prompt, Gemini call, validator, cache) | |
-| 21:00–21:20 | Extra test nights (freeze, verdict, capacity, INTERNAL, gap loss) | Paraphrase tests for compiler; wire real compiler | **21:20 merge #2**: real Gemini, replay local |
+| 20:15–21:00 | `ledger.py` + `pipeline.py` (§10.2, verdicts, freeze, capacity, always-ACK rulesets) | `compiler/`: regex outcome, prompt from `keywords.py`, Gemini call, cross-check, cache | |
+| 21:00–21:20 | Extra test nights (freeze, verdict, capacity, INTERNAL, gap loss, handler crash) | Paraphrase tests for compiler; wire real compiler | **21:20 merge #2**: real Gemini, replay local |
 | 21:20–21:40 | Deploy to Render, replay against public URL, UptimeRobot | `/ecc:python-review` + `/ecc:security-scan` on everything | |
 | 21:40–21:50 | Fix HIGH issues | Fix HIGH issues | **21:50 code freeze** |
 | 21:50–22:00 | Final deploy check, submit form (URL, repo, video link) | Repo public/shared, README assumptions | **22:00 lock** |

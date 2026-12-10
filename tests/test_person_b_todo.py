@@ -28,12 +28,15 @@ TODO = [
     "multi-match: most severe decision, reasons in order, deduped, NONE dropped",
     "no match -> default decision + [default.reason]",
     "facts_read: defined built-ins/features of enabled rules only, no event.*",
+    "one test per keywords.FEATURES item against the PDF row (v4 #26)",
     # compiler
     "Night 0 R-1 and R-2 texts compile to the documented JSON (live, skipped without key)",
-    "validator rejects unknown op / bad enum / freeze on non-DECLINE / nesting > 5",
+    "regex outcome: every decision/reason/freeze/stop phrasing of §1.7, outcome first or last (v4 #22)",
+    "cross-check: number missing/extra, number inside fact name, quoted string missing -> reject (v4 #23)",
+    "validator rejects unknown op / bad value type / nesting > 5",
     "undefined window keeps literal name (f.failed_logins_40m)",
-    "cache hit makes no Gemini call; disabled rules not sent",
-    "Gemini error / timeout -> CompilationFailed",
+    "cache hit makes no Gemini call; disabled rules not sent; batch then per-rule fallback (v4 #24)",
+    "Gemini error / timeout -> rule dropped, compile() still returns new version + default (v4 #21)",
 ]
 
 

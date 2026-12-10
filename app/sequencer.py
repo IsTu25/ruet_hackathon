@@ -4,6 +4,8 @@ Plan: "Sequencer" section + review fixes 3, 15, 16.
 - duplicate key = canonical JSON of the payload without `received_at`
 - received-but-unanswered seq (buffered or in flight) -> await the same future
 - gap timer starts when a higher seq waits; on expiry give up every missing seq below the lowest buffered one
+- EXCEPTION-SAFE (plan v4 #25): wrap each handler call in try/finally — the future always
+  resolves and next_seq always advances, even if the handler throws
 """
 
 import json

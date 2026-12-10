@@ -13,6 +13,6 @@ from app.session import Session
 
 async def process(session: Session, payload: dict[str, Any]) -> tuple[int, dict]:
     """Process one in-order, valid, new event; append it to history; return (status, body)."""
-    # TODO(A): SESSION_END / non-money -> ack_body(); RULES_UPDATE -> compile (422 keeps old);
+    # TODO(A): SESSION_END / non-money -> ack_body(); RULES_UPDATE -> compile, adopt, ACK (never 422);
     #          ANALYST_VERDICT; money-in; frozen; funds; rules; capacity; freeze; apply; explanation
     raise NotImplementedError("pipeline.process")

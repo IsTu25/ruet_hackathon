@@ -4,6 +4,7 @@ Real-time fraud rule engine for the RUET CSE Fest 2K27 AI Hackathon (Mission 01)
 `GET /health`, `POST /decide`. Python 3.12 · FastAPI · Gemini (rule compiler) · Render.
 
 - Team workflow (who does what, timeline, git rules): [docs/WORKFLOW.md](docs/WORKFLOW.md)
+- Demo write-up (pipeline, examples, what works live, credits): [docs/DEMO.md](docs/DEMO.md)
 - Spec decisions and assumptions: [.claude/plans/night-watch.plan.md](.claude/plans/night-watch.plan.md)
 
 ## Run locally

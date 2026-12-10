@@ -76,6 +76,11 @@ class Sequencer:
             response = INTERNAL_ERROR
             try:
                 response = await self._handler(payload)
+            except asyncio.CancelledError:
+                task = asyncio.current_task()
+                if task is not None and task.cancelling():
+                    raise                           # real cancellation of the drain task
+                log.exception("handler raised CancelledError on seq %s", seq)
             except Exception:
                 log.exception("handler failed on seq %s", seq)
             finally:

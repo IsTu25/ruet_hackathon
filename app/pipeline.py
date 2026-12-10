@@ -51,6 +51,13 @@ async def _compile(session: Session, raw: dict[str, Any]) -> CompiledRuleset:
     """Never fails (plan v4 #21): on any compiler error or timeout, adopt the new default only."""
     try:
         return await asyncio.wait_for(session.compiler.compile(raw), COMPILE_DEADLINE_S)
+    except asyncio.CancelledError:
+        task = asyncio.current_task()
+        if task is not None and task.cancelling():
+            raise                                   # we are really being cancelled: propagate
+        log.exception("compiler raised CancelledError for ruleset %s; using its default only",
+                      raw.get("version"))
+        return CompiledRuleset.without_rules(raw)
     except Exception:
         log.exception("compiler failed for ruleset %s; using its default only", raw.get("version"))
         return CompiledRuleset.without_rules(raw)

@@ -91,10 +91,10 @@ class GeminiClient:
         raise GeminiError("; ".join(errors) or "no model tried")
 
     def _usable_models(self) -> list[str]:
-        """Models in order, skipping those cooling down; all of them if every one is cooling down."""
+        """Models in order, those cooling down after a 404/429 moved to the end as a last resort."""
         now = time.monotonic()
         usable = [m for m in self._models if self._cooling_until.get(m, 0.0) <= now]
-        return usable or list(self._models)
+        return usable + [m for m in self._models if m not in usable]
 
     async def _call(self, model: str, body: dict, headers: dict, deadline: float) -> str:
         timeout = max(0.2, deadline - time.monotonic())

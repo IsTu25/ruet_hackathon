@@ -95,8 +95,8 @@ def evaluate(ruleset: CompiledRuleset, lookup: Lookup) -> EvalResult:
 
     decision = max((r.decision for r in matched), key=lambda d: DECISION_SEVERITY[d])
     reasons: list[str] = []
-    for rule in matched:
-        if rule.reason not in reasons:
+    for rule in matched:  # organizer clarification: reasons only from rules with the winning decision
+        if rule.decision == decision and rule.reason not in reasons:
             reasons.append(rule.reason)
     if any(r in FRAUD_REASONS for r in reasons):
         reasons = [r for r in reasons if r != NONE_REASON]

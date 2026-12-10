@@ -378,3 +378,21 @@ def test_implicit_number_only_excused_for_its_own_keyword():
     text = "If the customer failed to log in 2 or more times in the 45 minutes before, hold it as account takeover, and keep checking the rest."
     cond = {"all": [leaf("f.failed_logins_45m", "gte", 2), leaf("event.amount", "lte", 100)]}
     assert cross_check(text, cond) is not None
+
+
+# --- seeded Night 0 texts (Person B, branch sbh): compiled with no Gemini call ---------------------
+async def test_seeded_night0_texts_need_no_gemini_call():
+    client = FakeClient()
+    result = await GeminiRuleCompiler(client).compile(NIGHT0_RULESET)
+    assert client.calls == [] and [r.when for r in result.rules] == [ATO_02_WHEN, ATO_03_WHEN]
+    first = await GeminiRuleCompiler(client).compile(ruleset(raw("R-ATO-02", R1_TEXT)))
+    assert client.calls == [] and first.rules[0].when == ATO_02_WHEN
+
+
+def test_every_seed_agrees_with_its_own_text():
+    from app.compiler.seed import SEED_RULES
+
+    assert len(SEED_RULES) == 3
+    for text, when in SEED_RULES.items():
+        assert cross_check(text, validate_condition(when)) is None
+        assert parse_outcome(text) is not None

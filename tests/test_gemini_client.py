@@ -92,3 +92,16 @@ async def test_overall_deadline_is_respected():
 
     with pytest.raises(GeminiError):
         await asyncio.wait_for(client_with(handler).generate_json("s", "u", 0.5), 2)
+
+
+async def test_keys_are_rotated_round_robin(monkeypatch):
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers["x-goog-api-key"])
+        return ok("x")
+
+    c = client_with(handler, key="k1, k2")
+    for _ in range(3):
+        await c.generate_json("s", "u", 1)
+    assert seen == ["k1", "k2", "k1"]

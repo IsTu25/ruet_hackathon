@@ -16,6 +16,7 @@ import time
 from typing import Any
 
 from app.compiler.gemini import GeminiClient
+from app.compiler.seed import SEED_RULES
 from app.compiler.outcome import Outcome, parse_outcome
 from app.compiler.prompt import build_system_prompt, build_user_prompt
 from app.compiler.validate import InvalidCondition, cross_check, validate_condition
@@ -29,7 +30,9 @@ _FENCE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$")
 class GeminiRuleCompiler:
     def __init__(self, client: GeminiClient | None = None) -> None:
         self._client = client or GeminiClient()
-        self._cache: dict[str, dict[str, Any]] = {}  # rule text -> {"when": condition}
+        self._cache: dict[str, dict[str, Any]] = {
+            text: {"when": when} for text, when in SEED_RULES.items()}  # rule text -> {"when": condition}
+        self._inflight: dict[str, asyncio.Future] = {}  # texts some request is compiling right now
         self._system = build_system_prompt()
 
     async def compile(self, raw_ruleset: dict[str, Any]) -> CompiledRuleset:
@@ -61,10 +64,7 @@ class GeminiRuleCompiler:
                 pending.setdefault(entry["text"], entry["id"])
 
         if pending:
-            try:
-                await asyncio.wait_for(self._translate(pending), timeout=COMPILE_TIMEOUT_S)
-            except asyncio.TimeoutError:
-                log.warning("compile exceeded %.1fs; unfinished rules are dropped", COMPILE_TIMEOUT_S)
+            await self._translate_shared(pending)
 
         rules = []
         for entry in entries:
@@ -80,6 +80,26 @@ class GeminiRuleCompiler:
             rules.append(CompiledRule(entry["id"], entry["priority"], True, cached["when"],
                                       outcome.decision, outcome.reason, outcome.freeze, outcome.stop))
         return CompiledRuleset(str(raw.get("version", "")), decision, reason, tuple(rules))
+
+    async def _translate_shared(self, pending: dict[str, str]) -> None:
+        """Concurrent nights often carry the same rule text: compile each text once and share it."""
+        mine = {t: i for t, i in pending.items() if t not in self._inflight}
+        others = [self._inflight[t] for t in pending if t in self._inflight]
+        loop = asyncio.get_running_loop()
+        for text in mine:
+            self._inflight[text] = loop.create_future()
+        try:
+            work = [asyncio.shield(f) for f in others]
+            if mine:
+                work.append(self._translate(mine))
+            await asyncio.wait_for(asyncio.gather(*work), timeout=COMPILE_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            log.warning("compile exceeded %.1fs; unfinished rules are dropped", COMPILE_TIMEOUT_S)
+        finally:
+            for text in mine:
+                future = self._inflight.pop(text)
+                if not future.done():
+                    future.set_result(None)
 
     async def _translate(self, pending: dict[str, str]) -> None:
         """Batch call first; rules that fail validation get one call each, in parallel."""

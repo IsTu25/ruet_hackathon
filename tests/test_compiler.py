@@ -174,6 +174,13 @@ def test_user_prompt_is_json_of_rules():
 
 
 # --- compiler ---------------------------------------------------------------
+def fresh(client=None):
+    """A compiler without the built-in Night 0 seed, so Gemini is really exercised."""
+    compiler = GeminiRuleCompiler(client)
+    compiler._cache.clear()
+    return compiler
+
+
 class FakeClient:
     """Answers each call from a queue of callables/strings; records calls."""
 
@@ -202,7 +209,7 @@ NIGHT0_RULESET = ruleset(raw("R-ATO-02", R2_ATO02_TEXT), raw("R-ATO-03", R2_ATO0
 
 
 async def test_night0_r2_compiles_to_documented_rules():
-    result = await GeminiRuleCompiler(FakeClient(NIGHT0_ANSWER)).compile(NIGHT0_RULESET)
+    result = await fresh(FakeClient(NIGHT0_ANSWER)).compile(NIGHT0_RULESET)
     a, b = result.rules
     assert (a.id, a.priority, a.when, a.decision, a.reason, a.freeze, a.stop) == \
         ("R-ATO-02", 10, ATO_02_WHEN, "DECLINE", "ACCOUNT_TAKEOVER", True, True)
@@ -213,14 +220,14 @@ async def test_night0_r2_compiles_to_documented_rules():
 
 async def test_outcome_comes_from_regex_even_if_gemini_disagrees():
     answer = [{"id": "R-ATO-03", "when": ATO_03_WHEN, "then": {"decision": "DECLINE", "freeze": True}, "stop": True}]
-    result = await GeminiRuleCompiler(FakeClient(answer)).compile(ruleset(raw("R-ATO-03", R2_ATO03_TEXT)))
+    result = await fresh(FakeClient(answer)).compile(ruleset(raw("R-ATO-03", R2_ATO03_TEXT)))
     rule = result.rules[0]
     assert (rule.decision, rule.freeze, rule.stop) == ("HOLD", False, False)
 
 
 async def test_cache_hit_makes_no_gemini_call():
     client = FakeClient(NIGHT0_ANSWER)
-    compiler = GeminiRuleCompiler(client)
+    compiler = fresh(client)
     await compiler.compile(NIGHT0_RULESET)
     again = await compiler.compile(ruleset(raw("R-NEW-ID", R2_ATO03_TEXT, 5), version="R-3"))
     assert len(client.calls) == 1
@@ -229,7 +236,7 @@ async def test_cache_hit_makes_no_gemini_call():
 
 async def test_only_uncached_enabled_rules_are_sent_in_one_call():
     client = FakeClient([{"id": "R-ATO-03", "when": ATO_03_WHEN}])
-    compiler = GeminiRuleCompiler(client)
+    compiler = fresh(client)
     compiler._cache[R2_ATO02_TEXT] = {"when": ATO_02_WHEN}
     off = raw("R-OFF", "Decline it as mule activity, and keep checking the rest.", 30, enabled=False)
     result = await compiler.compile(ruleset(raw("R-ATO-02", R2_ATO02_TEXT), raw("R-ATO-03", R2_ATO03_TEXT, 20), off))
@@ -240,7 +247,7 @@ async def test_only_uncached_enabled_rules_are_sent_in_one_call():
 
 async def test_disabled_only_ruleset_makes_no_call():
     client = FakeClient()
-    result = await GeminiRuleCompiler(client).compile(ruleset(raw("R", R2_ATO03_TEXT, enabled=False)))
+    result = await fresh(client).compile(ruleset(raw("R", R2_ATO03_TEXT, enabled=False)))
     assert client.calls == [] and result.active_rules() == ()
 
 
@@ -248,7 +255,7 @@ async def test_invalid_batch_member_is_retried_per_rule():
     bad = [{"id": "R-ATO-02", "when": ATO_02_WHEN}, {"id": "R-ATO-03", "when": {"fact": "f.failed_logins_30m", "op": "gte", "value": 2}}]
     retry = [{"id": "R-ATO-03", "when": ATO_03_WHEN}]
     client = FakeClient(bad, retry)
-    result = await GeminiRuleCompiler(client).compile(NIGHT0_RULESET)
+    result = await fresh(client).compile(NIGHT0_RULESET)
     assert [r.id for r in result.rules] == ["R-ATO-02", "R-ATO-03"]
     assert result.rules[1].when == ATO_03_WHEN
     assert client.calls[1] == [{"id": "R-ATO-03", "text": R2_ATO03_TEXT}]
@@ -256,7 +263,7 @@ async def test_invalid_batch_member_is_retried_per_rule():
 
 async def test_batch_error_falls_back_to_per_rule_calls():
     client = FakeClient(GeminiError("429"), [{"id": "R-ATO-02", "when": ATO_02_WHEN}], [{"id": "R-ATO-03", "when": ATO_03_WHEN}])
-    result = await GeminiRuleCompiler(client).compile(NIGHT0_RULESET)
+    result = await fresh(client).compile(NIGHT0_RULESET)
     assert len(result.rules) == 2 and len(client.calls) == 3
 
 
@@ -264,26 +271,26 @@ async def test_rule_failing_every_attempt_is_dropped_but_others_survive():
     wrong = {"fact": "f.failed_logins_30m", "op": "gte", "value": 2}
     client = FakeClient([{"id": "R-ATO-02", "when": ATO_02_WHEN}, {"id": "R-ATO-03", "when": wrong}],
                         [{"id": "R-ATO-03", "when": wrong}])
-    result = await GeminiRuleCompiler(client).compile(NIGHT0_RULESET)
+    result = await fresh(client).compile(NIGHT0_RULESET)
     assert [r.id for r in result.rules] == ["R-ATO-02"]
 
 
 async def test_gemini_down_still_returns_version_default_and_no_rules():
     client = FakeClient(*([GeminiError("503")] * 5))
-    result = await GeminiRuleCompiler(client).compile(ruleset(raw("A", R2_ATO03_TEXT), version="R-9", default=("HOLD", "MULE_ACTIVITY")))
+    result = await fresh(client).compile(ruleset(raw("A", R2_ATO03_TEXT), version="R-9", default=("HOLD", "MULE_ACTIVITY")))
     assert (result.version, result.default_decision, result.default_reason, result.rules) == ("R-9", "HOLD", "MULE_ACTIVITY", ())
 
 
 async def test_garbage_json_and_missing_key_never_raise():
     for answer in ("not json", "[1,2]", "{}", "null"):
-        result = await GeminiRuleCompiler(FakeClient(answer, answer)).compile(ruleset(raw("A", R2_ATO03_TEXT)))
+        result = await fresh(FakeClient(answer, answer)).compile(ruleset(raw("A", R2_ATO03_TEXT)))
         assert result.rules == () and result.version == "R-2"
     no_key = GeminiRuleCompiler.__new__(GeminiRuleCompiler)  # constructor skipped: any attribute error is caught
     assert (await no_key.compile(ruleset(raw("A", R2_ATO03_TEXT)))).rules == ()
 
 
 async def test_malformed_ruleset_never_raises():
-    compiler = GeminiRuleCompiler(FakeClient())
+    compiler = fresh(FakeClient())
     assert (await compiler.compile({})).default_decision == "APPROVE"
     assert (await compiler.compile({"version": "v", "rules": "oops", "default": 5})).rules == ()
     assert (await compiler.compile({"rules": [None, {"id": 1}]})).rules == ()
@@ -299,35 +306,35 @@ async def test_timeout_drops_unfinished_rules(monkeypatch):
             await asyncio.sleep(5)
 
     monkeypatch.setattr(module, "COMPILE_TIMEOUT_S", 0.05)
-    result = await GeminiRuleCompiler(Slow()).compile(NIGHT0_RULESET)
+    result = await fresh(Slow()).compile(NIGHT0_RULESET)
     assert result.rules == () and result.version == "R-2"
 
 
 async def test_text_without_decision_is_dropped_without_a_call():
     client = FakeClient()
-    result = await GeminiRuleCompiler(client).compile(ruleset(raw("A", "Something odd with no outcome.")))
+    result = await fresh(client).compile(ruleset(raw("A", "Something odd with no outcome.")))
     assert result.rules == () and client.calls == []
 
 
 async def test_alternative_response_shapes_are_accepted():
     for answer in ({"rules": NIGHT0_ANSWER}, {"R-ATO-02": ATO_02_WHEN, "R-ATO-03": {"when": ATO_03_WHEN}},
                    "```json\n" + json.dumps(NIGHT0_ANSWER) + "\n```"):
-        result = await GeminiRuleCompiler(FakeClient(answer)).compile(NIGHT0_RULESET)
+        result = await fresh(FakeClient(answer)).compile(NIGHT0_RULESET)
         assert len(result.rules) == 2
 
 
 async def test_rule_mentioning_undefined_keyword_keeps_literal_missing_fact():
     text = "If the customer failed to log in 40 or more times, hold it as account takeover, and keep checking the rest."
     answer = [{"id": "R", "when": leaf("f.failed_logins_40m", "gte", 40)}]
-    result = await GeminiRuleCompiler(FakeClient(answer)).compile(ruleset(raw("R", text)))
+    result = await fresh(FakeClient(answer)).compile(ruleset(raw("R", text)))
     assert result.rules[0].when["fact"] == "f.failed_logins_40m"
 
 
 @pytest.mark.skipif(not os.environ.get("GEMINI_API_KEY"), reason="needs GEMINI_API_KEY (live Gemini)")
 async def test_live_night0_texts_compile_to_documented_json():
-    result = await GeminiRuleCompiler().compile(ruleset(raw("R-ATO-02", R1_TEXT)))
+    result = await fresh().compile(ruleset(raw("R-ATO-02", R1_TEXT)))
     assert result.rules and result.rules[0].when == ATO_02_WHEN
-    result = await GeminiRuleCompiler().compile(NIGHT0_RULESET)
+    result = await fresh().compile(NIGHT0_RULESET)
     assert [r.when for r in result.rules] == [ATO_02_WHEN, ATO_03_WHEN]
 
 
@@ -340,7 +347,7 @@ async def test_night0_end_to_end_without_http(night0):
 
     events = sorted((d["event"] for d in night0["deliveries"]), key=lambda e: e["seq"])
     stored = [StoredEvent(e["seq"], e["type"], parse_ts(e["ts"]), e) for e in events]
-    ruleset_ = await GeminiRuleCompiler(FakeClient(NIGHT0_ANSWER)).compile(events[4]["rules"])
+    ruleset_ = await fresh(FakeClient(NIGHT0_ANSWER)).compile(events[4]["rules"])
     seq6 = stored[5]
     lookup = make_lookup(FactContext(seq6, tuple(stored[:5]), 80000))
     result = evaluate(ruleset_, lookup)
@@ -360,7 +367,7 @@ async def test_live_paraphrases_map_to_the_right_keywords():
         "When this card already made at least 3 card payments in the 5 minutes before this one, decline it as card testing, freeze the account, and don't check any further rules.",
     ]
     rules = [raw(f"R{i}", t, i) for i, t in enumerate(texts)]
-    result = await GeminiRuleCompiler().compile(ruleset(*rules))
+    result = await fresh().compile(ruleset(*rules))
     by_id = {r.id: json.dumps(r.when, ensure_ascii=False) for r in result.rules}
     assert len(by_id) == 3
     assert "event.memo" in by_id["R0"] and "জরুরি" in by_id["R0"] and '"gt"' in by_id["R0"]
@@ -370,7 +377,7 @@ async def test_live_paraphrases_map_to_the_right_keywords():
 
 async def test_single_object_reply_for_a_retry_is_accepted():
     answer = {"id": "R-ATO-03", "when": ATO_03_WHEN}
-    result = await GeminiRuleCompiler(FakeClient(answer)).compile(ruleset(raw("R-ATO-03", R2_ATO03_TEXT)))
+    result = await fresh(FakeClient(answer)).compile(ruleset(raw("R-ATO-03", R2_ATO03_TEXT)))
     assert result.rules[0].when == ATO_03_WHEN
 
 
@@ -378,3 +385,37 @@ def test_implicit_number_only_excused_for_its_own_keyword():
     text = "If the customer failed to log in 2 or more times in the 45 minutes before, hold it as account takeover, and keep checking the rest."
     cond = {"all": [leaf("f.failed_logins_45m", "gte", 2), leaf("event.amount", "lte", 100)]}
     assert cross_check(text, cond) is not None
+
+
+async def test_seeded_night0_texts_need_no_gemini_call():
+    client = FakeClient()
+    result = await GeminiRuleCompiler(client).compile(NIGHT0_RULESET)
+    assert client.calls == [] and [r.when for r in result.rules] == [ATO_02_WHEN, ATO_03_WHEN]
+    first = await GeminiRuleCompiler(client).compile(ruleset(raw("R-ATO-02", R1_TEXT)))
+    assert client.calls == [] and first.rules[0].when == ATO_02_WHEN
+
+
+def test_every_seed_agrees_with_its_own_text():
+    from app.compiler.seed import SEED_RULES
+
+    for text, when in SEED_RULES.items():
+        assert validate_condition(when) == when and cross_check(text, when) is None
+        assert parse_outcome(text) is not None
+
+
+async def test_concurrent_nights_with_the_same_new_text_share_one_call():
+    import asyncio
+
+    text = "If the customer failed to log in 3 or more times in the 20 minutes before this event, hold it as an account takeover, and keep checking the rest."
+    answer = [{"id": "R", "when": leaf("f.failed_logins_20m", "gte", 3)}]
+
+    class Slow(FakeClient):
+        async def generate_json(self, *a):
+            await asyncio.sleep(0.1)
+            return await super().generate_json(*a)
+
+    client = Slow(answer)
+    compiler = fresh(client)
+    results = await asyncio.gather(*(compiler.compile(ruleset(raw("R", text))) for _ in range(5)))
+    assert len(client.calls) == 1
+    assert all(r.rules and r.rules[0].when["fact"] == "f.failed_logins_20m" for r in results)

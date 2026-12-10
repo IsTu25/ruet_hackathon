@@ -27,7 +27,11 @@ class _Fatal(GeminiError):
 
 class GeminiClient:
     def __init__(self, api_key: str | None = None, models: tuple[str, ...] | None = None) -> None:
-        self._api_key = api_key or os.environ.get("GEMINI_API_KEY", "")
+        # GEMINI_API_KEYS (comma separated) spreads calls over several free-tier quotas.
+        keys = api_key or os.environ.get("GEMINI_API_KEYS") or os.environ.get("GEMINI_API_KEY", "")
+        self._keys = [k.strip() for k in keys.split(",") if k.strip()]
+        self._api_key = self._keys[0] if self._keys else ""
+        self._next_key = 0
         primary = os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
         self._models = models or tuple(dict.fromkeys((primary, FALLBACK_GEMINI_MODEL)))
         self._http = httpx.AsyncClient()
@@ -35,7 +39,7 @@ class GeminiClient:
     async def generate_json(self, system: str, user: str, timeout_s: float) -> str:
         """Return the model's JSON text. Models are tried in order; a slow one is hedged by the next.
         Raises GeminiError on failure."""
-        if not self._api_key:
+        if not self._keys:
             raise GeminiError("GEMINI_API_KEY is not set")
         body = {
             "systemInstruction": {"parts": [{"text": system}]},
@@ -43,7 +47,6 @@ class GeminiClient:
             "generationConfig": {"temperature": 0, "responseMimeType": "application/json",
                                  "thinkingConfig": {"thinkingBudget": 0}},  # fast + stable
         }
-        headers = {"x-goog-api-key": self._api_key}
         deadline = time.monotonic() + timeout_s
         errors: list[str] = []
         pending: set[asyncio.Task] = set()
@@ -53,6 +56,8 @@ class GeminiClient:
                 if queue and (not pending or len(pending) < 2):
                     # Start the next model now if nothing is running, else after the hedge delay.
                     model = queue.pop(0)
+                    headers = {"x-goog-api-key": self._keys[self._next_key % len(self._keys)]}
+                    self._next_key += 1  # round-robin: each call (and each hedge) uses the next key
                     pending.add(asyncio.ensure_future(self._call(model, body, headers, deadline)))
                 wait = min(_HEDGE_AFTER_S, max(0.05, deadline - time.monotonic())) if queue else \
                     max(0.05, deadline - time.monotonic())

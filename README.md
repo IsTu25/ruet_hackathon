@@ -28,3 +28,4 @@ make replay                # Night 0 against localhost (URL=https://... for Rend
 - Several matching rules without a stop: the most severe decision wins (DECLINE > HOLD > APPROVE); reasons are listed in evaluation order, deduplicated, with `NONE` dropped when a fraud reason is present.
 - Keywords the table does not define (e.g. `f.failed_logins_40m`) keep their literal name and read as missing.
 - Gemini models: `gemini-2.5-flash`, then `gemini-3.5-flash` (override the first with `GEMINI_MODEL`); thinking is off; a slow model is hedged after 1.8 s. Free-tier quota is small: enable billing for the contest if possible.
+- Quota savers: Night 0's three known rule texts are pre-compiled (`app/compiler/seed.py`); identical texts compiled by concurrent nights share one Gemini call; `GEMINI_API_KEYS=key1,key2` (comma separated) rotates calls over several keys.

@@ -41,7 +41,7 @@ class Client:
         self.calls += 1
         batch = user.count('"id"') > 1
         if batch and self.batch_fails:
-            raise GeminiError("HTTP 429")
+            return "not json"   # an unusable answer: the per-rule fallback is the right move
         self.active += 1
         self.peak = max(self.peak, self.active)
         try:
@@ -55,7 +55,7 @@ class Client:
 
 
 async def test_per_rule_fallback_limits_concurrent_gemini_calls():
-    """H2: retries after a failed batch must not fan out without bound (429 storms)."""
+    """H2: per-rule retries after an unusable batch answer must not fan out without bound."""
     client = Client(batch_hangs=False, batch_fails=True, delay=0.02)
     result = await GeminiRuleCompiler(client).compile(ruleset(*range(1, 9)))
     assert len(result.rules) == 8

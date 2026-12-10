@@ -6,7 +6,6 @@ import copy
 import pytest
 
 from app import pipeline, service
-from app.constants import DECISION_SEVERITY
 from app.models import MISSING, EvalResult
 from tests.fixtures.night0_rules import FakeCompiler
 from tests.test_validation import CUSTOMER, VALID
@@ -33,7 +32,6 @@ def fake_engine(monkeypatch):
     monkeypatch.setattr(pipeline, "evaluate", evaluate)
     monkeypatch.setattr(pipeline, "facts_read", lambda ruleset: ("balance",))
     monkeypatch.setattr(service, "compiler", FakeCompiler())
-    assert DECISION_SEVERITY  # keep import used
 
 
 class Night:
@@ -193,7 +191,6 @@ async def test_compiler_crash_still_acks_and_uses_default(night, monkeypatch):
 
 async def test_duplicate_money_event_is_not_applied_twice(night):
     await night.start()
-    night.seq -= 0
     first = await night.transfer(100)
     night.seq -= 1
     again = await night.transfer(100)

@@ -108,11 +108,11 @@ async def test_missing_seq_is_given_up_after_gap_timeout_and_late_copy_is_stale(
 
 async def test_consecutive_lost_seqs_are_given_up_in_one_timeout():
     rec = Recorder()
-    seq = make(rec)
+    seq = make(rec, gap_ms=200)
     await seq.submit(ev(1))
     start = asyncio.get_running_loop().time()
     await seq.submit(ev(4))
-    assert asyncio.get_running_loop().time() - start < 0.18
+    assert asyncio.get_running_loop().time() - start < 0.35   # one timeout = 0.2 s, two = 0.4 s
     assert await seq.submit(ev(2)) == (409, {"error": "STALE_SEQ"})
     assert await seq.submit(ev(3)) == (409, {"error": "STALE_SEQ"})
 

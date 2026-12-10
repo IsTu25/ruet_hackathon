@@ -17,6 +17,14 @@ _RETRYABLE = {400, 404, 429, 500, 503}  # any other status (e.g. 401/403 bad key
 _HEDGE_AFTER_S = 1.8  # start the next model if the current one has not answered by then
 
 
+def _body_for(model: str, body: dict) -> dict:
+    """Lite models reject thinkingConfig {thinkingBudget: 0} with HTTP 400; they do not think anyway."""
+    if "lite" not in model:
+        return body
+    config = {k: v for k, v in body["generationConfig"].items() if k != "thinkingConfig"}
+    return {**body, "generationConfig": config}
+
+
 def _consume(task: "asyncio.Future[str]") -> None:
     if not task.cancelled():
         task.exception()
@@ -82,7 +90,8 @@ class GeminiClient:
     async def _call(self, model: str, body: dict, headers: dict, deadline: float) -> str:
         timeout = max(0.2, deadline - time.monotonic())
         try:
-            resp = await self._http.post(_URL.format(model=model), json=body, headers=headers, timeout=timeout)
+            resp = await self._http.post(_URL.format(model=model), json=_body_for(model, body), headers=headers,
+                                         timeout=timeout)
         except httpx.HTTPError as exc:
             log.warning("gemini transport error %s: %s", model, type(exc).__name__)
             raise GeminiError(f"{model}: {type(exc).__name__}") from exc

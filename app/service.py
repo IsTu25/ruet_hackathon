@@ -1,12 +1,20 @@
-"""Request orchestration (Person A): parse → validate → sequence → pipeline."""
+"""Request orchestration (Person A): parse → validate → session → sequencer → pipeline."""
 
 import json
+from typing import Any
 
-from app.constants import MALFORMED_JSON
+from app import pipeline
+from app.compiler.compiler import GeminiRuleCompiler
+from app.constants import MALFORMED_JSON, SESSION_START, UNKNOWN_SESSION
 from app.errors import ApiError
-from app.session import SessionRegistry
+from app.ledger import Ledger
+from app.models import CompiledRuleset
+from app.sequencer import Sequencer
+from app.session import Session, SessionRegistry
+from app.validation import validate_accounts, validate_event
 
 registry = SessionRegistry()
+compiler: Any = GeminiRuleCompiler()   # RuleCompiler; tests swap it for FakeCompiler
 
 
 async def decide(raw: bytes) -> tuple[int, dict]:
@@ -23,10 +31,31 @@ async def decide(raw: bytes) -> tuple[int, dict]:
         return err.status, err.body()
 
 
-async def _decide(payload: dict) -> tuple[int, dict]:
-    # TODO(A):
-    # 1. validation.validate_event(payload)                          -> 400s
-    # 2. SESSION_START: registry.create(...); else registry.get(...)  -> UNKNOWN_SESSION
-    # 3. validation.validate_accounts(payload, session)              -> UNKNOWN_ACCOUNT
-    # 4. return await session.sequencer.submit(payload, handler=pipeline.process)
-    raise NotImplementedError("service._decide")
+async def _decide(payload: dict[str, Any]) -> tuple[int, dict]:
+    validate_event(payload)
+    session = registry.get(payload["session_id"])
+    if session is None:
+        if payload["type"] != SESSION_START:
+            raise ApiError(400, UNKNOWN_SESSION)
+        session = _new_session(payload)
+        registry.add(session)
+    validate_accounts(payload, session.account_ids)
+    return await session.sequencer.submit(payload)
+
+
+def _new_session(payload: dict[str, Any]) -> Session:
+    config = payload["config"]
+    balances = {a["account_id"]: a["balance"] for a in config["accounts"]}
+    session = Session(
+        session_id=payload["session_id"],
+        account_ids=frozenset(balances),
+        ledger=Ledger(available=balances, hold_capacity_per_hour=config["hold_capacity_per_hour"]),
+        compiler=compiler,
+        ruleset=CompiledRuleset.without_rules(config["rules"]),
+    )
+
+    async def handle(event: dict[str, Any]) -> tuple[int, dict]:
+        return await pipeline.process(session, event)
+
+    session.sequencer = Sequencer(config["gap_timeout_ms"], handler=handle)
+    return session

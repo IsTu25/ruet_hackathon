@@ -1,27 +1,27 @@
 """Per-night state and the in-memory registry (Person A).
 
-All mutation of a Session happens inside its sequencer's lock (one event at a time per night).
+All mutation of a Session happens inside its sequencer's single drain task (one event at a time).
 """
 
-import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
 from app.ledger import Ledger
 from app.models import CompiledRuleset, StoredEvent
+from app.sequencer import Sequencer
 
 
 @dataclass
 class Session:
     session_id: str
-    config: dict[str, Any]
+    account_ids: frozenset[str]
     ledger: Ledger
+    compiler: Any                                   # RuleCompiler
     ruleset: CompiledRuleset
-    history: list[StoredEvent] = field(default_factory=list)       # processed events, seq order
-    responses: dict[int, tuple[str, int, dict]] = field(default_factory=dict)  # seq -> (payload_key, status, body)
+    sequencer: Sequencer | None = None
+    history: list[StoredEvent] = field(default_factory=list)      # processed events, seq order
+    money_events: dict[int, tuple[dict[str, Any], str]] = field(default_factory=dict)  # seq -> (payload, decision)
     confirmed_fraud_payees: set[str] = field(default_factory=set)
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    # TODO(A): sequencer state (next_seq, buffer, given_up, gap timer) lives in app/sequencer.py
 
 
 class SessionRegistry:

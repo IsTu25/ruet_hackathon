@@ -28,6 +28,14 @@ R2_ATO03_TEXT = ("If the customer has failed to log in 2 or more times in the 45
                  "and keep checking the rest.")
 
 
+@pytest.fixture(autouse=True)
+def _gemini_paths_without_seed(request, monkeypatch):
+    """These tests use Night 0's texts as samples of *uncached* rules to exercise the Gemini paths;
+    only the seed tests themselves see the pre-compiled Night 0 texts (seed.py)."""
+    if "seed" not in request.node.name:
+        monkeypatch.setattr("app.compiler.compiler.SEED_RULES", {})
+
+
 def leaf(fact, op, value=None):
     return {"fact": fact, "op": op, "value": value}
 

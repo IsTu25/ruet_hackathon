@@ -19,6 +19,7 @@ from typing import Any
 from app.compiler.gemini import GeminiClient, GeminiError, _Fatal
 from app.compiler.outcome import Outcome, parse_outcome
 from app.compiler.prompt import build_system_prompt, build_user_prompt
+from app.compiler.seed import SEED_RULES
 from app.compiler.validate import InvalidCondition, cross_check, validate_condition
 from app.constants import APPROVE, COMPILE_TIMEOUT_S, NONE_REASON, RULE_DECISIONS, RULE_REASONS
 from app.models import CompiledRule, CompiledRuleset
@@ -34,7 +35,8 @@ MIN_RETRY_S = 1.0  # a second batch with less time than this cannot finish: it o
 class GeminiRuleCompiler:
     def __init__(self, client: GeminiClient | None = None) -> None:
         self._client = client or GeminiClient()
-        self._cache: dict[str, dict[str, Any]] = {}  # rule text -> {"when": condition}
+        # rule text -> {"when": condition}; Night 0's known texts start compiled (seed.py, Person B)
+        self._cache: dict[str, dict[str, Any]] = {text: {"when": when} for text, when in SEED_RULES.items()}
         self._inflight: dict[str, asyncio.Future[None]] = {}  # rule text -> translation in progress
         self._slots = asyncio.Semaphore(MAX_PARALLEL_CALLS)
         self._system = build_system_prompt()

@@ -144,6 +144,8 @@ def _parse_response(text: str, ids: list[str]) -> dict[str, Any]:
                 out[entry["id"]] = entry.get("when", entry.get("condition"))
         return out
     if isinstance(data, dict):
+        if isinstance(data.get("id"), str) and ("when" in data or "condition" in data):
+            return {data["id"]: data.get("when", data.get("condition"))}
         if len(ids) == 1 and any(k in data for k in ("fact", "all", "any", "not")):
             return {ids[0]: data}
         return {k: (v.get("when", v) if isinstance(v, dict) and "when" in v else v) for k, v in data.items()}

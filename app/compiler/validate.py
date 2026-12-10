@@ -105,11 +105,12 @@ def cross_check(text: str, cond: dict[str, Any]) -> str | None:
     leaves = list(_leaves(cond))
 
     cond_digits: set[str] = set()
+    implicit: set[str] = set()  # digits that belong to a keyword used in this condition
     cond_ints: set[int] = set()
     cond_strings: set[str] = set()
     for leaf in leaves:
         cond_digits.update(_DIGITS.findall(leaf["fact"]))
-        cond_digits.update(_IMPLICIT_DIGITS.get(leaf["fact"], ()))
+        implicit.update(_IMPLICIT_DIGITS.get(leaf["fact"], ()))
         for i in _ints_in(leaf.get("value")):
             cond_ints.add(i)
             cond_digits.add(str(abs(i)))
@@ -122,13 +123,11 @@ def cross_check(text: str, cond: dict[str, Any]) -> str | None:
     for n in text_numbers:
         if n.startswith("-") and int(n) not in cond_ints:
             return f"negative number {n} of the text is not a value"
-        if _DIGITS.search(n).group() not in cond_digits:
+        if _DIGITS.search(n).group() not in cond_digits | implicit:
             return f"number {n} of the text is not in the condition"
     all_text_digits = text_digits | set(_DIGITS.findall(text))
     for d in cond_digits - all_text_digits:
-        implicit = any(d in v for v in _IMPLICIT_DIGITS.values())
-        if not implicit:
-            return f"number {d} of the condition is not in the text"
+        return f"number {d} of the condition is not in the text"
     for q in quoted:
         if q not in cond_strings:
             return f'quoted text "{q}" is not a value of the condition'

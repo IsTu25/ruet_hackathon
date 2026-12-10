@@ -13,9 +13,8 @@ from app.constants import DEFAULT_GEMINI_MODEL, FALLBACK_GEMINI_MODEL
 
 log = logging.getLogger("night_watch.gemini")
 _URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-_RETRYABLE = {400, 404, 429, 500, 503}  # 401/403 (bad key) is the only fatal status
+_RETRYABLE = {400, 404, 429, 500, 503}  # any other status (e.g. 401/403 bad key) stops at once
 _HEDGE_AFTER_S = 1.8  # start the next model if the current one has not answered by then
-_LAST_RESORT = "gemini-3.5-flash-lite"
 
 
 class GeminiError(Exception):
@@ -30,7 +29,7 @@ class GeminiClient:
     def __init__(self, api_key: str | None = None, models: tuple[str, ...] | None = None) -> None:
         self._api_key = api_key or os.environ.get("GEMINI_API_KEY", "")
         primary = os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
-        self._models = models or tuple(dict.fromkeys((primary, FALLBACK_GEMINI_MODEL, _LAST_RESORT)))
+        self._models = models or tuple(dict.fromkeys((primary, FALLBACK_GEMINI_MODEL)))
         self._http = httpx.AsyncClient()
 
     async def generate_json(self, system: str, user: str, timeout_s: float) -> str:

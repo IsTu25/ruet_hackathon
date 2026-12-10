@@ -366,3 +366,15 @@ async def test_live_paraphrases_map_to_the_right_keywords():
     assert "event.memo" in by_id["R0"] and "জরুরি" in by_id["R0"] and '"gt"' in by_id["R0"]
     assert "f.failed_logins_40m" in by_id["R1"]  # undefined window is not rounded to 45
     assert "f.card_cnt_5m" in by_id["R2"]
+
+
+async def test_single_object_reply_for_a_retry_is_accepted():
+    answer = {"id": "R-ATO-03", "when": ATO_03_WHEN}
+    result = await GeminiRuleCompiler(FakeClient(answer)).compile(ruleset(raw("R-ATO-03", R2_ATO03_TEXT)))
+    assert result.rules[0].when == ATO_03_WHEN
+
+
+def test_implicit_number_only_excused_for_its_own_keyword():
+    text = "If the customer failed to log in 2 or more times in the 45 minutes before, hold it as account takeover, and keep checking the rest."
+    cond = {"all": [leaf("f.failed_logins_45m", "gte", 2), leaf("event.amount", "lte", 100)]}
+    assert cross_check(text, cond) is not None

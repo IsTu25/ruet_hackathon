@@ -39,7 +39,7 @@ class Outcome:
 def _normalise(text: str) -> str:
     """Lower-case, curly apostrophes straightened, quoted open-text values blanked out."""
     plain = _QUOTED.sub(" ", text)
-    return plain.replace("\u2019", "'").replace("\u2018", "'").lower()
+    return plain.replace("’", "'").replace("‘", "'").lower()
 
 
 def _first(patterns, text: str) -> str | None:

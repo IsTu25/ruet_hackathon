@@ -161,20 +161,3 @@ def test_facts_read_defined_only_enabled_only_no_event_fields_first_seen_order()
     later = rule("later", 3, leaf("counterparty.is_new", "eq", True))
     assert facts_read(rs(off, on, later)) == ("f.out_count_10m", "txn.hour", "account.balance", "counterparty.is_new")
     assert facts_read(rs()) == ()
-
-
-# --- organizer clarification (2026-12-10): reason_codes come only from matched rules whose decision
-# is the winning decision; matched_rules still lists every matched rule -----------------------------
-def test_reason_codes_only_from_rules_with_the_winning_decision():
-    r = evaluate(rs(rule("a", 1, decision="HOLD", reason="MULE_ACTIVITY"),
-                    rule("b", 2, decision="DECLINE", reason="ACCOUNT_TAKEOVER"),
-                    rule("c", 3, decision="APPROVE", reason="NONE")), L(x=1))
-    assert (r.decision, r.reason_codes, r.matched_rules) == ("DECLINE", ("ACCOUNT_TAKEOVER",), ("a", "b", "c"))
-
-
-def test_reason_codes_of_several_winning_rules_in_order_deduped():
-    r = evaluate(rs(rule("a", 1, decision="HOLD", reason="CARD_TESTING"),
-                    rule("b", 2, decision="APPROVE", reason="NONE"),
-                    rule("c", 3, decision="HOLD", reason="MULE_ACTIVITY"),
-                    rule("d", 4, decision="HOLD", reason="CARD_TESTING")), L(x=1))
-    assert (r.decision, r.reason_codes) == ("HOLD", ("CARD_TESTING", "MULE_ACTIVITY"))

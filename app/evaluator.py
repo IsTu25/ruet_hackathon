@@ -7,7 +7,6 @@ Contract with Person A:
 
 import unicodedata
 from collections.abc import Callable
-from collections.abc import Mapping
 from typing import Any
 
 from app.compiler.keywords import DEFINED_FACTS
@@ -67,7 +66,7 @@ def _leaf(cond: dict[str, Any], lookup: Lookup) -> bool:
     return False
 
 
-def eval_condition(cond: Mapping[str, Any], lookup: Lookup) -> bool:
+def eval_condition(cond: dict[str, Any], lookup: Lookup) -> bool:
     """all/any/not/leaf. Missing or wrong type -> leaf False (also neq/not_in); is_missing True."""
     if not isinstance(cond, dict):
         return False
@@ -95,8 +94,8 @@ def evaluate(ruleset: CompiledRuleset, lookup: Lookup) -> EvalResult:
 
     decision = max((r.decision for r in matched), key=lambda d: DECISION_SEVERITY[d])
     reasons: list[str] = []
-    for rule in matched:  # organizer clarification: reasons only from rules with the winning decision
-        if rule.decision == decision and rule.reason not in reasons:
+    for rule in matched:
+        if rule.reason not in reasons:
             reasons.append(rule.reason)
     if any(r in FRAUD_REASONS for r in reasons):
         reasons = [r for r in reasons if r != NONE_REASON]

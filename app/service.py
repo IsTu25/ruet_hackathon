@@ -14,17 +14,12 @@ from app.session import Session, SessionRegistry
 from app.validation import validate_accounts, validate_event
 
 FIRST_SEQ = 1
-MAX_BODY_BYTES = 1_000_000   # a real event or ruleset is a few KB
-MAX_SEQ_AHEAD = 10_000       # a real night has a few hundred events; stops unbounded reorder buffers
-PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
 registry = SessionRegistry()
 compiler: Any = GeminiRuleCompiler()   # RuleCompiler; tests swap it for FakeCompiler
 
 
 async def decide(raw: bytes) -> tuple[int, dict]:
     """Answer one /decide call with (HTTP status, JSON body)."""
-    if len(raw) > MAX_BODY_BYTES:
-        return 413, {"error": PAYLOAD_TOO_LARGE}
     try:
         payload = json.loads(raw)
     except (ValueError, UnicodeDecodeError, RecursionError):
@@ -50,8 +45,6 @@ async def _decide(payload: dict[str, Any]) -> tuple[int, dict]:
     validate_accounts(payload, session.account_ids)
     if session.sequencer is None:                    # unreachable: set in _new_session
         raise RuntimeError("session without sequencer")
-    if payload["seq"] > session.sequencer.next_seq + MAX_SEQ_AHEAD:
-        raise ApiError(400, INVALID_FIELD)
     return await session.sequencer.submit(payload)
 
 

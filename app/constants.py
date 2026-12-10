@@ -71,10 +71,8 @@ MAX_NESTING = 5
 # --- Limits ------------------------------------------------------------------
 REQUEST_TIMEOUT_S = 8.0
 COMPILE_TIMEOUT_S = 5.0
-# Checked live 2026-12-10 19:45: gemini-2.5-flash is 404 for this key; 3.5-flash answers in ~0.8 s;
-# flash-lite-latest answers in ~1.4 s but only without thinkingConfig (see gemini._body_for).
-DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
-FALLBACK_GEMINI_MODEL = "gemini-flash-lite-latest"
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+FALLBACK_GEMINI_MODEL = "gemini-3.5-flash"  # 2.5-flash-lite returns 404 for this key
 
 
 def ack_body() -> dict:

@@ -143,13 +143,13 @@ class GeminiRuleCompiler:
                                 result if isinstance(result, BaseException) else "invalid condition")
 
     async def _retry(self, item: dict[str, str], started: float) -> list[dict[str, str]]:
-        async with self._slots:
-            return await self._attempt([item], started, COMPILE_TIMEOUT_S)
+        return await self._attempt([item], started, COMPILE_TIMEOUT_S)
 
     async def _attempt(self, items: list[dict[str, str]], started: float, budget: float) -> list[dict[str, str]]:
         """One Gemini call for `items`; cache what validates; return the items that did not."""
-        remaining = max(MIN_CALL_S, budget - (time.monotonic() - started))
-        text = await self._client.generate_json(self._system, build_user_prompt(items), remaining)
+        async with self._slots:  # every Gemini call, batch or retry, from every night shares the limit
+            remaining = max(MIN_CALL_S, budget - (time.monotonic() - started))
+            text = await self._client.generate_json(self._system, build_user_prompt(items), remaining)
         whens = _parse_response(text, [i["id"] for i in items])
         failed = []
         for item in items:

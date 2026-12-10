@@ -5,26 +5,31 @@ Called by the sequencer for each valid, new, in-order event of a night. Always a
 event to history after deciding it (features only ever see earlier events).
 """
 
+import asyncio
 import logging
 from typing import Any
 
-from app.constants import (ACCOUNT_FROZEN, ANALYST_VERDICT, APPROVE, DECLINE, HOLD,
+from app.constants import (ACCOUNT_FROZEN, ANALYST_VERDICT, APPROVE, COMPILE_TIMEOUT_S, DECLINE, HOLD,
                            HOLD_CAPACITY_EXCEEDED, INSUFFICIENT_FUNDS, INTERNAL_RAIL,
                            MONEY_IN_TYPES, MONEY_OUT_TYPES, NONE_REASON, RULES_UPDATE,
                            SESSION_START, TRANSFER, ack_body)
 from app.evaluator import evaluate, facts_read
 from app.facts import make_lookup, to_json
-from app.models import CompiledRuleset, FactContext, StoredEvent
+from app.models import CompiledRuleset, EvalResult, FactContext, StoredEvent
 from app.session import Session
 from app.timeutil import parse_ts
 
 log = logging.getLogger("night_watch.pipeline")
 Response = tuple[int, dict]
+COMPILE_DEADLINE_S = COMPILE_TIMEOUT_S + 0.5   # hard stop even if the compiler ignores its own cap
 
 
 async def process(session: Session, payload: dict[str, Any]) -> Response:
     """Process one in-order, valid, new event; append it to history; return (status, body)."""
-    event = StoredEvent(payload["seq"], payload["type"], parse_ts(payload["ts"]), payload)
+    ts = parse_ts(payload["ts"])
+    if ts is None:                               # unreachable: validation rejected bad timestamps
+        raise ValueError(f"invalid ts on seq {payload['seq']}")
+    event = StoredEvent(payload["seq"], payload["type"], ts, payload)
     try:
         if event.type in MONEY_IN_TYPES:
             return 200, _money_in(session, event)
@@ -43,9 +48,9 @@ async def process(session: Session, payload: dict[str, Any]) -> Response:
 # --- rulesets -----------------------------------------------------------------
 
 async def _compile(session: Session, raw: dict[str, Any]) -> CompiledRuleset:
-    """Never fails (plan v4 #21): on any compiler error, adopt the new default with no rules."""
+    """Never fails (plan v4 #21): on any compiler error or timeout, adopt the new default only."""
     try:
-        return await session.compiler.compile(raw)
+        return await asyncio.wait_for(session.compiler.compile(raw), COMPILE_DEADLINE_S)
     except Exception:
         log.exception("compiler failed for ruleset %s; using its default only", raw.get("version"))
         return CompiledRuleset.without_rules(raw)
@@ -86,13 +91,7 @@ def _money_out(session: Session, event: StoredEvent) -> dict:
             DECLINE, [INSUFFICIENT_FUNDS], [], [], ledger.balance(account), None,
             f"DECLINE: available balance {ledger.balance(account)} is lower than {amount}."))
 
-    ctx = FactContext(event=event, history=tuple(session.history),
-                      available_balance=ledger.balance(account),
-                      confirmed_fraud_payees=frozenset(session.confirmed_fraud_payees))
-    lookup = make_lookup(ctx)
-    result = evaluate(session.ruleset, lookup)
-    facts = {name: to_json(lookup(name)) for name in facts_read(session.ruleset)}
-
+    result, facts = _run_rules(session, event, ledger.balance(account))
     decision, reasons, matched = result.decision, list(result.reason_codes), list(result.matched_rules)
     if decision == HOLD and not ledger.take_capacity(event.ts):
         decision, reasons = APPROVE, [HOLD_CAPACITY_EXCEEDED]
@@ -114,6 +113,22 @@ def _money_out(session: Session, event: StoredEvent) -> dict:
     explanation = _explain(decision, matched, reasons, facts)
     return _store(session, event, _body(decision, reasons, matched, actions,
                                         ledger.balance(account), facts, explanation))
+
+
+def _run_rules(session: Session, event: StoredEvent, balance: int) -> tuple[EvalResult, dict]:
+    """Step 4. A crash in the rule engine must not lose the event's money effect: fall back to
+    the ruleset default with no facts, so steps 5-7 still keep the ledger consistent."""
+    ruleset = session.ruleset
+    try:
+        ctx = FactContext(event=event, history=tuple(session.history), available_balance=balance,
+                          confirmed_fraud_payees=frozenset(session.confirmed_fraud_payees))
+        lookup = make_lookup(ctx)
+        result = evaluate(ruleset, lookup)
+        facts = {name: to_json(lookup(name)) for name in facts_read(ruleset)}
+        return result, facts
+    except Exception:
+        log.exception("rule engine failed on seq %s; using the ruleset default", event.seq)
+        return EvalResult(ruleset.default_decision, (ruleset.default_reason,), (), False), {}
 
 
 def _store(session: Session, event: StoredEvent, body: dict) -> dict:

@@ -52,7 +52,8 @@ def test_unknown_type_wins_over_other_envelope_problems():
 
 
 async def test_new_session_must_start_at_seq_1(client):
-    payload = event("SESSION_START", seq=2)
+    payload = event("SESSION_START")
+    payload["seq"] = 2                     # VALID["SESSION_START"] carries its own seq 1
     payload["session_id"] = "T-seq2"
     resp = await client.post("/decide", json=payload)
     assert (resp.status_code, resp.json()) == (400, {"error": "INVALID_FIELD"})

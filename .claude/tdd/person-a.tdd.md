@@ -37,3 +37,13 @@ Note: in the hardening round, `test_new_session_must_start_at_seq_1` was itself 
 ## Coverage and gaps
 - Person A modules 97–100 % line coverage (`pytest --cov=app`).
 - Not yet covered: Night 0 end-to-end replay — needs Person B's facts/features/evaluator (merge #1).
+
+## Cycle: code-reviewer LOW finding (CancelledError)
+
+| Stage | Commit | Evidence |
+|---|---|---|
+| RED | c474a7f | `pytest tests/test_hardening.py` → 1 failed: compiler raising `CancelledError` left the waiting TRANSFER hung |
+| GREEN | 3d6a1c8 | `pytest -q` → 143 passed, 57 skipped (x3); ruff clean; mypy clean (7 files) |
+| Merge | 43907cd | `a/review-fixes` → `main`; local replay of Night 0: 6/7 (seq 6 needs Person B's facts/features/evaluator) |
+
+Guarantee: a spurious `CancelledError` from the compiler or handler falls back (empty ruleset / 500 for that seq) and the night keeps draining; real cancellation of the drain task (`task.cancelling()`) still propagates.

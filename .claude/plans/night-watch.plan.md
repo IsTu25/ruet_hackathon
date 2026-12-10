@@ -58,6 +58,7 @@ Greenfield: no existing code. Conventions set here:
 ## Final review fixes (plan v3)
 11. **CRITICAL — no FastAPI auto-validation on `/decide`.** A pydantic body model makes FastAPI answer its own `422` for bad input, which the grader counts as a failure. Read the raw body (`await request.body()`), `json.loads` it ourselves, and return only our own 400/409/422 codes.
 12. **Gemini free-tier rate limits (requests per minute)**: one call **per ruleset** (not per rule), containing only rules that are enabled and not already cached; return a JSON array keyed by rule id. On HTTP 429, back off and retry only while still within the 5 s cap.
+12b. **Measured with the key (2026-12-10)**: `gemini-2.5-flash` → 200 in ~1.0 s; `gemini-3.8-flash` and `gemini-flash-latest` → 503 "high demand". Default `GEMINI_MODEL=gemini-2.5-flash`, fall back to `gemini-2.5-flash-lite` on 503/429.
 13. **Disabled rules are not compiled** (they are "skipped completely"), which saves time and quota and avoids a 422 caused by a rule that never runs.
 14. **Undefined keywords stay undefined.** "failed logins in the 40 minutes before" must compile to `f.failed_logins_40m` (not in the table, so it reads as missing), never be rounded to `_45m`. Same for any count or risk score the table lacks. Prompt + validator enforce it.
 15. **Gap expiry gives up every missing seq below the lowest buffered seq at once** (two lost events in a row ≠ 3 s wait). A late copy of any of them → 409 `STALE_SEQ`.

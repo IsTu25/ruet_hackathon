@@ -92,3 +92,26 @@ async def test_overall_deadline_is_respected():
 
     with pytest.raises(GeminiError):
         await asyncio.wait_for(client_with(handler).generate_json("s", "u", 0.5), 2)
+
+
+# --- model chain checked live on 2026-12-10 19:45: gemini-2.5-flash -> 404 for this key;
+# lite models reject thinkingBudget=0 with 400 but answer without it -------------------------------
+async def test_lite_models_are_sent_without_thinking_config():
+    import json
+
+    bodies = {}
+
+    def handler(request):
+        model = str(request.url).split("/models/")[1].split(":")[0]
+        bodies[model] = json.loads(request.content)
+        return httpx.Response(503) if model == "gemini-3.5-flash" else ok("fine")
+
+    c = client_with(handler, models=("gemini-3.5-flash", "gemini-flash-lite-latest"))
+    assert await c.generate_json("s", "u", 2) == "fine"
+    assert "thinkingConfig" in bodies["gemini-3.5-flash"]["generationConfig"]
+    assert "thinkingConfig" not in bodies["gemini-flash-lite-latest"]["generationConfig"]
+
+
+def test_default_chain_uses_models_that_answer_for_the_key(monkeypatch):
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    assert GeminiClient(api_key="k")._models == ("gemini-3.5-flash", "gemini-flash-lite-latest")

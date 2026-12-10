@@ -72,7 +72,7 @@ MAX_NESTING = 5
 REQUEST_TIMEOUT_S = 8.0
 COMPILE_TIMEOUT_S = 5.0
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
-FALLBACK_GEMINI_MODEL = "gemini-2.5-flash-lite"
+FALLBACK_GEMINI_MODEL = "gemini-3.5-flash"  # 2.5-flash-lite returns 404 for this key
 
 
 def ack_body() -> dict:

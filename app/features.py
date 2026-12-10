@@ -191,6 +191,7 @@ def compute_feature(name: str, ctx: FactContext) -> Any:
     key_value = get_path(ctx.event.body, spec.key)
     if key_value is MISSING:
         return MISSING
+    field = spec.field or ""  # every field-reading aggregation has a field (FEATURE_SPECS test)
 
     if spec.agg in ("latest_field", "mins_since"):
         latest = None
@@ -202,15 +203,15 @@ def compute_feature(name: str, ctx: FactContext) -> Any:
             return MISSING
         if spec.agg == "mins_since":
             return whole_minutes(latest.ts, ctx.event.ts)
-        return get_path(latest.body, spec.field)  # absent/null -> MISSING, no fallback
+        return get_path(latest.body, field)  # absent/null -> MISSING, no fallback
 
     bodies = _bodies(spec, ctx, key_value)
     if spec.agg == "count":
         return len(bodies)
     if spec.agg == "distinct":
-        values = {_canonical(v) for b in bodies if (v := get_path(b, spec.field)) is not MISSING}
+        values = {_canonical(v) for b in bodies if (v := get_path(b, field)) is not MISSING}
         return len(values)
-    amounts = [v for b in bodies if _is_int(v := get_path(b, spec.field))]
+    amounts = [v for b in bodies if _is_int(v := get_path(b, field))]
     if spec.agg == "sum":
         return sum(amounts)
     if spec.agg == "max":

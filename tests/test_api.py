@@ -16,6 +16,5 @@ async def test_decide_rejects_non_object_body_with_malformed_json(client, raw):
     assert resp.json() == {"error": "MALFORMED_JSON"}
 
 
-@pytest.mark.skip(reason="TODO(A): enable once service._decide is implemented")
 async def test_night0_end_to_end_with_fake_compiler(client, night0):
     """Replay Night 0 in delivery order (ooo block concurrently) with FakeCompiler; compare bodies."""

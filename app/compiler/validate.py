@@ -123,7 +123,8 @@ def cross_check(text: str, cond: dict[str, Any]) -> str | None:
     for n in text_numbers:
         if n.startswith("-") and int(n) not in cond_ints:
             return f"negative number {n} of the text is not a value"
-        if _DIGITS.search(n).group() not in cond_digits | implicit:
+        digits = _DIGITS.search(n)  # _NUMBER matches always contain a digit
+        if digits is not None and digits.group() not in cond_digits | implicit:
             return f"number {n} of the text is not in the condition"
     all_text_digits = text_digits | set(_DIGITS.findall(text))
     for d in cond_digits - all_text_digits:

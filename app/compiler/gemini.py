@@ -14,6 +14,8 @@ from app.constants import DEFAULT_GEMINI_MODEL, FALLBACK_GEMINI_MODEL
 log = logging.getLogger("night_watch.gemini")
 _URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 _RETRYABLE = {400, 404, 429, 500, 503}  # any other status (e.g. 401/403 bad key) stops at once
+_COOLDOWN_STATUSES = {404, 429}  # model unavailable or rate-limited: skip it for a while
+_COOLDOWN_S = 60.0
 _HEDGE_AFTER_S = 1.8  # start the next model if the current one has not answered by then
 
 
@@ -44,6 +46,7 @@ class GeminiClient:
         primary = os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
         self._models = models or tuple(dict.fromkeys((primary, FALLBACK_GEMINI_MODEL)))
         self._http = httpx.AsyncClient()
+        self._cooling_until: dict[str, float] = {}  # model -> monotonic time it may be used again
 
     async def generate_json(self, system: str, user: str, timeout_s: float) -> str:
         """Return the model's JSON text. Models are tried in order; a slow one is hedged by the next.
@@ -60,7 +63,7 @@ class GeminiClient:
         deadline = time.monotonic() + timeout_s
         errors: list[str] = []
         pending: set[asyncio.Task] = set()
-        queue = list(self._models)
+        queue = self._usable_models()
         try:
             while queue or pending:
                 if queue and (not pending or len(pending) < 2):
@@ -87,6 +90,12 @@ class GeminiClient:
                 task.cancel()
         raise GeminiError("; ".join(errors) or "no model tried")
 
+    def _usable_models(self) -> list[str]:
+        """Models in order, those cooling down after a 404/429 moved to the end as a last resort."""
+        now = time.monotonic()
+        usable = [m for m in self._models if self._cooling_until.get(m, 0.0) <= now]
+        return usable + [m for m in self._models if m not in usable]
+
     async def _call(self, model: str, body: dict, headers: dict, deadline: float) -> str:
         timeout = max(0.2, deadline - time.monotonic())
         try:
@@ -101,5 +110,7 @@ class GeminiClient:
             except (KeyError, IndexError, ValueError) as exc:
                 raise GeminiError(f"{model}: unexpected response shape") from exc
         log.warning("gemini error %s: HTTP %s", model, resp.status_code)
+        if resp.status_code in _COOLDOWN_STATUSES:
+            self._cooling_until[model] = time.monotonic() + _COOLDOWN_S
         error = GeminiError if resp.status_code in _RETRYABLE else _Fatal
         raise error(f"{model}: HTTP {resp.status_code}")

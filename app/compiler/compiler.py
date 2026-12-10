@@ -16,7 +16,7 @@ import time
 from functools import partial
 from typing import Any
 
-from app.compiler.gemini import GeminiClient
+from app.compiler.gemini import GeminiClient, GeminiError, _Fatal
 from app.compiler.outcome import Outcome, parse_outcome
 from app.compiler.prompt import build_system_prompt, build_user_prompt
 from app.compiler.validate import InvalidCondition, cross_check, validate_condition
@@ -25,8 +25,10 @@ from app.models import CompiledRule, CompiledRuleset
 
 log = logging.getLogger("night_watch.compiler")
 _FENCE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$")
+BATCH_TRIES = 2  # a batch that hit an API error is sent once more, never split per rule
 MAX_PARALLEL_CALLS = 3  # per-rule retries in flight at once, across all nights (free-tier rate limits)
 MIN_CALL_S = 0.1
+MIN_RETRY_S = 1.0  # a second batch with less time than this cannot finish: it only spends quota
 
 
 class GeminiRuleCompiler:
@@ -112,14 +114,27 @@ class GeminiRuleCompiler:
     async def _translate(self, pending: dict[str, str]) -> None:
         """Batch call first, with the whole budget: a live run showed a single batch on gemini-2.5-flash
         can take 3-4 s and per-rule calls are no faster, so capping the batch only drops rules. Rules
-        that fail get one call each with what is left, at most MAX_PARALLEL_CALLS at a time."""
+        that fail get one call each with what is left, at most MAX_PARALLEL_CALLS at a time.
+        An API error (429/503/transport) says nothing about the rules: the whole batch is retried once
+        instead of one call per rule, which would only spend more of the free-tier quota."""
         started = time.monotonic()
         items = [{"id": rid, "text": text} for text, rid in pending.items()]
         failed = items
-        try:
-            failed = await self._attempt(items, started, COMPILE_TIMEOUT_S)
-        except Exception as exc:  # noqa: BLE001 - Gemini/transport/parse/timeout fall through to retries
-            log.warning("batch compile failed: %s", exc or type(exc).__name__)
+        for attempt in range(BATCH_TRIES):
+            try:
+                failed = await self._attempt(items, started, COMPILE_TIMEOUT_S)
+                break
+            except _Fatal as exc:  # bad key / forbidden: every retry fails the same way
+                log.warning("batch compile failed, not retried: %s", exc)
+                return
+            except GeminiError as exc:
+                log.warning("batch compile failed (attempt %d): %s", attempt + 1, exc)
+                left = COMPILE_TIMEOUT_S - (time.monotonic() - started)
+                if attempt + 1 == BATCH_TRIES or left < MIN_RETRY_S:
+                    return
+            except Exception as exc:  # noqa: BLE001 - unparseable answer: per-rule retries may still work
+                log.warning("batch compile failed: %s", exc or type(exc).__name__)
+                break
         if failed:
             results = await asyncio.gather(*(self._retry(i, started) for i in failed), return_exceptions=True)
             for item, result in zip(failed, results, strict=True):

@@ -144,3 +144,18 @@ async def test_all_models_cooling_down_are_still_tried():
         with pytest.raises(GeminiError):
             await c.generate_json("s", "u", 2)
     assert len(calls) == 4                 # better to try than to drop the rules unasked
+
+
+async def test_cooling_model_is_still_a_last_resort():
+    seen = {"m1": 0, "m2": 0}
+
+    def handler(request):
+        model = "m1" if "m1:" in str(request.url) else "m2"
+        seen[model] += 1
+        if model == "m1":
+            return httpx.Response(429) if seen["m1"] == 1 else ok("from m1")
+        return ok("from m2") if seen["m2"] == 1 else httpx.Response(503)
+
+    c = client_with(handler)
+    assert await c.generate_json("s", "u", 2) == "from m2"     # m1 429 -> cooling
+    assert await c.generate_json("s", "u", 2) == "from m1"     # m2 503: cooling m1 is still tried

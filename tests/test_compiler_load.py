@@ -136,3 +136,31 @@ async def test_batch_retry_after_api_error_compiles_every_rule():
     result = await GeminiRuleCompiler(client).compile(ruleset(1, 2, 3))
     assert [r.id for r in result.rules] == ["R-1", "R-2", "R-3"]
     assert client.calls == 2
+
+
+async def test_no_second_batch_when_the_budget_is_spent(monkeypatch):
+    monkeypatch.setattr(module, "COMPILE_TIMEOUT_S", 0.3)
+    client = Client(batch_hangs=False)
+
+    async def slow_fail(system, user, timeout_s):
+        client.calls += 1
+        await asyncio.sleep(0.25)
+        raise GeminiError("deadline reached")
+
+    client.generate_json = slow_fail  # type: ignore[method-assign]
+    await GeminiRuleCompiler(client).compile(ruleset(1, 2))
+    assert client.calls == 1
+
+
+async def test_bad_key_is_not_retried():
+    from app.compiler.gemini import _Fatal
+
+    client = Client(batch_hangs=False)
+
+    async def forbidden(system, user, timeout_s):
+        client.calls += 1
+        raise _Fatal("HTTP 403")
+
+    client.generate_json = forbidden  # type: ignore[method-assign]
+    await GeminiRuleCompiler(client).compile(ruleset(1, 2))
+    assert client.calls == 1

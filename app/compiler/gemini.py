@@ -104,10 +104,11 @@ class GeminiClient:
         raise GeminiError("; ".join(errors) or "no model tried")
 
     def _usable_lanes(self) -> list[tuple[str, str]]:
-        """(model, key) lanes: each model on every key before the next model (limits are per project
-        and model). Lanes cooling down are moved to the end as a last resort."""
+        """(model, key) lanes, keys interleaved: m1/k1, m2/k1, m1/k2, ... so the hedge of a slow model is
+        always the other model, and a 429 still falls through to the next key. Lanes cooling down are
+        moved to the end as a last resort."""
         now = time.monotonic()
-        lanes = [(m, k) for m in self._models for k in self._keys]
+        lanes = [(m, k) for k in self._keys for m in self._models]
         usable = [lane for lane in lanes if self._cooling_until.get(lane, 0.0) <= now]
         return usable + [lane for lane in lanes if lane not in usable]
 
